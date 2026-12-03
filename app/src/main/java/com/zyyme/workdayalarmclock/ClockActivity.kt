@@ -81,6 +81,8 @@ class ClockActivity : ScreenShapeActivity() {
         private const val REQUEST_CROP_WALLPAPER = 202
 
         /** 播放器遮罩无操作自动收起 */
+        private const val TOP_ACTION_CIRCLE_INSET_DP = 5
+        private const val PORTRAIT_TOP_ACTION_INSET_DP = 12
         private const val OVERLAY_AUTO_HIDE_MILLIS = 10_000L
 
     }
@@ -113,6 +115,8 @@ class ClockActivity : ScreenShapeActivity() {
 
     private var showLyrics = false
     private var isVerticalLayout = false
+    private fun isPortraitWindow(shape: ScreenOutline): Boolean =
+        shape.height > shape.width || (shape.mode == ScreenMode.SQUARE && shape.height == shape.width)
 
     private var isRoundScreen = false
 
@@ -446,7 +450,9 @@ class ClockActivity : ScreenShapeActivity() {
         if (contentWidth <= 0 || contentHeight <= 0) return
         val shape = screenShape.geometry
         isRoundScreen = shape.mode == ScreenMode.ROUND
-        isVerticalLayout = !badgeMode && !isRoundScreen && (contentHeight > contentWidth * 1.15f ||
+        val portraitDigits = if (shape.mode == ScreenMode.SQUARE) isPortraitWindow(shape)
+            else contentHeight > contentWidth * 1.15f
+        isVerticalLayout = !badgeMode && !isRoundScreen && (portraitDigits ||
             MeSettings.isEnabled(this, MeSettings.KEY_VERTICAL))
         val digits = findViewById<LinearLayout>(R.id.clock_digits)
         digits.orientation = if (isVerticalLayout) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
@@ -461,7 +467,7 @@ class ClockActivity : ScreenShapeActivity() {
         val balance = findViewById<View>(R.id.clock_label_balance)
         val lyricsHeight = maxOf(dp(32), lyrics.lineHeight + dp(6))
         val labelSpace = lyricsHeight + date.layoutParams.height
-        val narrowLyrics = contentHeight > contentWidth || isVerticalLayout
+        val narrowLyrics = isPortraitWindow(shape) || isVerticalLayout
         val lyricsWidth = if (narrowLyrics) minOf(dp(220), (contentWidth * .72f).toInt()) else -1
         if (lyrics.layoutParams.height != lyricsHeight || lyrics.layoutParams.width != lyricsWidth) {
             lyrics.layoutParams = lyrics.layoutParams.apply { height = lyricsHeight; width = lyricsWidth }
@@ -554,22 +560,32 @@ class ClockActivity : ScreenShapeActivity() {
         val shape = screenShape.geometry
         if (shape.width <= 0 || shape.height <= 0) return
         val overlay = playerPanel.layoutParams as FrameLayout.LayoutParams
-        val controlsEnd = screenShape.fitClockTopControls(findViewById(R.id.clock_exit),
-            findViewById(R.id.clock_stop), findViewById(R.id.clock_menu),
-            groupStopWithMenu = shape.width > shape.height, smallClock = true)
+        val left = findViewById<View>(R.id.clock_exit)
+        val stop = findViewById<View>(R.id.clock_stop)
+        val right = findViewById<View>(R.id.clock_menu)
+        val landscape = shape.width > shape.height
+        val topBand = screenShape.clockTopControlBand(smallClock = true)
+        val alignEdges = isPortraitWindow(shape)
+        val circleInset = dp(TOP_ACTION_CIRCLE_INSET_DP)
         val compact = shape.height < dp(330)
         val widePortrait = isVerticalLayout && contentHeight > dp(460)
-        overlay.width = minOf(dp(if (widePortrait) 320 else 280), contentWidth - dp(16)).coerceAtLeast(1)
+        val maxWidth = if (alignEdges) shape.width - 2 * (topBand.safeInset + circleInset) else shape.width
+        overlay.width = minOf(dp(if (widePortrait) 320 else 280), contentWidth - dp(16), maxWidth)
+            .coerceAtLeast(1)
         val progress = findViewById<View>(R.id.sb_music_progress)
         val progressParams = progress.layoutParams as LinearLayout.LayoutParams
         progressParams.height = dp(if (compact) 22 else 28)
         progressParams.topMargin = dp(if (compact) 7 else 11)
         progress.layoutParams = progressParams
         val showProgress = progress.visibility == View.VISIBLE
-        shape.placeTransportCard(playerPanel, playButton, overlay, controlsEnd + dp(4), compact,
+        shape.placeTransportCard(playerPanel, playButton, overlay, topBand.bottom + dp(4), compact,
             anchor = if (shape.mode == ScreenMode.SQUARE || showProgress) TransportCardAnchor.BOTTOM else TransportCardAnchor.CENTER,
             bottomSpace = dp(14), bottomPadding = if (showProgress) dp(if (compact) 10 else 14) else null)
         playerPanel.layoutParams = overlay
+        // Use the fitted card as the reference for the portrait button gutters.
+        screenShape.fitClockTopControls(left, stop, right, groupStopWithMenu = landscape,
+            band = topBand, cardWidth = overlay.width.takeIf { alignEdges }, circleInset = circleInset,
+            inwardOffset = dp(PORTRAIT_TOP_ACTION_INSET_DP))
     }
 
     // ---------------- 播放器遮罩 ----------------
@@ -674,7 +690,12 @@ class ClockActivity : ScreenShapeActivity() {
     private fun updatePlayerOverlay() {
         val service = MeService.me
         setTextIfChanged(tvSongName, service.mediaPanelTitle(getString(R.string.clock_idle_title)))
-        playButton.isSelected = service?.shouldShowPauseIcon() == true
+        val showPause = service?.shouldShowPauseIcon() == true
+        if (playButton.isSelected != showPause) {
+            playButton.isSelected = showPause
+            // Use a direct vector so scaled selector children cannot inherit stale bounds.
+            playButton.setImageResource(if (showPause) R.drawable.console_round_pause else R.drawable.console_round_play_arrow)
+        }
         playButton.contentDescription = if (playButton.isSelected) "暂停" else "播放"
     }
 
@@ -690,7 +711,7 @@ class ClockActivity : ScreenShapeActivity() {
             MaterialMenuEntry(3, display, "旋转屏幕"),
             setting("亮色主题", MeSettings.KEY_WHITE),
             setting("显示歌词", MeSettings.KEY_LYRICS),
-            setting("不显示秒", MeSettings.KEY_TSS, true),
+            setting("显示秒", MeSettings.KEY_SHOW_SECONDS),
             setting("24 小时制", MeSettings.KEY_T24, true),
             setting("保持亮屏", MeSettings.KEY_DESK_KEEP_SCREEN_ON),
             setting("电子徽章模式", MeSettings.KEY_BADGE_MODE, detail = "全屏展示背景图片／视频。"),
@@ -727,20 +748,20 @@ class ClockActivity : ScreenShapeActivity() {
             val icon = findViewById<ImageView>(id)
             val topAction = id == R.id.clock_exit || id == R.id.clock_stop || id == R.id.clock_menu
             icon.styleIcon(buttonColor, buttonInk, when {
-                topAction -> 5
+                topAction -> TOP_ACTION_CIRCLE_INSET_DP
                 id == R.id.btn_play -> 0
                 else -> 3
             })
             icon.enlargeTransportGlyph(when {
-                topAction -> 9
+                topAction -> 11
                 id == R.id.btn_play -> 7
-                else -> 6
+                else -> 8
             })
         }
     }
 
     private fun applyClockTimeFormat() {
-        showSeconds = !MeSettings.isEnabled(this, MeSettings.KEY_TSS, true)
+        showSeconds = MeSettings.isEnabled(this, MeSettings.KEY_SHOW_SECONDS)
         val use24 = MeSettings.isEnabled(this, MeSettings.KEY_T24, true)
         timeFormat = SimpleDateFormat(if (use24) "HH:mm:ss" else "h:mm:ss", Locale.getDefault())
     }
@@ -1410,6 +1431,7 @@ class ClockActivity : ScreenShapeActivity() {
         if (overlayVisible && playerExitAnimation == null && ViewCompat.isLaidOut(playerPanel)) {
             val bounds = ChangeBounds().addTarget(playerPanel)
                 .addTarget(tvSongName).addTarget(playButton.parent as View)
+                .addTarget(R.id.clock_exit).addTarget(R.id.clock_menu)
             val fade = Fade().addTarget(seekBar).addTarget(times)
             val reveal = TransitionSet().setOrdering(TransitionSet.ORDERING_TOGETHER)
                 .addTransition(bounds).addTransition(fade)

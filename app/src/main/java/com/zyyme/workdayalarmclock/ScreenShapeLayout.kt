@@ -169,9 +169,11 @@ abstract class ScreenShapeActivity : AppCompatActivity() {
     }
 }
 
-/** Keep exit, stop and menu in one safe band with separate touch targets. */
-internal fun ScreenShapeLayout.fitClockTopControls(left: View, stop: View, right: View,
-    groupStopWithMenu: Boolean = false, smallClock: Boolean = false): Int {
+internal data class ClockTopControlBand(val top: Int, val hit: Int, val gap: Int, val safeInset: Int) {
+    val bottom get() = top + hit
+}
+
+internal fun ScreenShapeLayout.clockTopControlBand(smallClock: Boolean = false): ClockTopControlBand {
     val compact = geometry.curved && geometry.rx * 2 < context.dp(370)
     val hit = context.dp(if (smallClock) (if (compact) 44 else 52) else
         (if (geometry.curved && geometry.width < context.dp(370)) 40 else 48))
@@ -179,17 +181,33 @@ internal fun ScreenShapeLayout.fitClockTopControls(left: View, stop: View, right
     val edge = context.dp(6)
     val top = geometry.safeTop(context.dp(8), hit, hit * 3 + gap * 2, edge)
     val available = geometry.bandWidth(top.toFloat(), (top + hit).toFloat(), edge)
-    val inset = if (geometry.curved) ((geometry.width - available) / 2).coerceAtLeast(edge)
+    val safeInset = if (geometry.curved) ((geometry.width - available) / 2).coerceAtLeast(edge) else 0
+    return ClockTopControlBand(top, hit, gap, safeInset)
+}
+
+/** Keep exit, stop and menu in one safe band with separate touch targets. */
+internal fun ScreenShapeLayout.fitClockTopControls(left: View, stop: View, right: View,
+    groupStopWithMenu: Boolean = false, band: ClockTopControlBand = clockTopControlBand(),
+    cardWidth: Int? = null, circleInset: Int = 0, inwardOffset: Int = 0): Int {
+    val (top, hit, gap, safeInset) = band
+    val defaultInset = if (geometry.curved) safeInset
         else resources.getDimensionPixelSize(R.dimen.clock_corner_button_inset)
+    val leftGutter = cardWidth?.let { (geometry.width - it) / 2 }
+    val rightGutter = cardWidth?.let { (geometry.width - it + 1) / 2 }
+    val maxInset = ((geometry.width - hit * 3 - gap * 2 + 1) / 2).coerceAtLeast(safeInset)
+    val leftInset = leftGutter?.let { (it - circleInset + inwardOffset).coerceIn(safeInset, maxInset) } ?: defaultInset
+    val rightInset = rightGutter?.let { (it - circleInset + inwardOffset).coerceIn(safeInset, maxInset) } ?: defaultInset
     for (button in listOf(left, stop, right)) {
-        val side = if (button === stop) {
-            if (groupStopWithMenu) inset + hit + gap else 0
-        } else inset
+        val side = when (button) {
+            left -> leftInset
+            stop -> if (groupStopWithMenu) rightInset + hit + gap else 0
+            else -> rightInset
+        }
         val lp = button.layoutParams as FrameLayout.LayoutParams
         val gravity = when (button) {
-            left -> Gravity.START
+            left -> if (cardWidth == null) Gravity.START else Gravity.LEFT
             stop -> if (groupStopWithMenu) Gravity.END else Gravity.CENTER_HORIZONTAL
-            else -> Gravity.END
+            else -> if (cardWidth == null) Gravity.END else Gravity.RIGHT
         } or Gravity.TOP
         if (lp.width == hit && lp.height == hit && lp.topMargin == top && lp.leftMargin == side &&
             lp.rightMargin == side && lp.gravity == gravity) continue

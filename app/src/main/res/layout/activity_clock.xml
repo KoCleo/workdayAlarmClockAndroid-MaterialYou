@@ -105,13 +105,13 @@
             android:contentDescription="上一首" app:srcCompat="@drawable/console_round_skip_previous"  />
         <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/btn_play"
             android:layout_width="56dp" android:layout_height="56dp" android:scaleType="centerInside"
-            android:contentDescription="播放" app:srcCompat="@drawable/console_round_play_pause"  />
+            android:contentDescription="播放" app:srcCompat="@drawable/console_round_play_arrow"  />
         <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/btn_next"
             android:layout_width="48dp" android:layout_height="48dp" android:scaleType="centerInside"
             android:contentDescription="下一首" app:srcCompat="@drawable/console_round_skip_next"  />
             </LinearLayout>
             <com.zyyme.workdayalarmclock.WaveSeekBar android:id="@+id/sb_music_progress"
-                android:layout_width="match_parent" android:layout_height="28dp" android:layout_marginTop="7dp" android:paddingLeft="8dp"
+                android:layout_width="match_parent" android:layout_height="28dp" android:layout_marginTop="7dp" android:layout_marginLeft="4dp" android:layout_marginRight="4dp" android:paddingLeft="8dp"
                 android:paddingRight="8dp" android:contentDescription="播放进度" android:visibility="gone" />
             <LinearLayout android:id="@+id/clock_seek_times" android:layout_width="match_parent"
                 android:layout_height="wrap_content" android:visibility="gone">

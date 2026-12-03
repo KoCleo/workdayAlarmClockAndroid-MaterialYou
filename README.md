@@ -30,6 +30,12 @@ adb install -r .\app\release\app-release.apk ; adb shell am start -n com.zyyme.w
 - 测试闹钟界面：运行配置选 `app`，在 **Build Variants** 中将 `:app` 设为 `x86Debug`。
 - 测试语音唤醒：另行安装 `:voicewake` 的 `debug` APK。若从 Android Studio 部署插件，在运行配置中将 **Launch** 设为 **Nothing**；插件没有启动界面，由主程序加载。`voicewake` 的 `debug` 包支持 `x86_64`，发布包的架构和最低系统版本不变。
 
+## 56.2 功能同步
+
+- 小智设置新增自动增益和 AI 降噪。AI 降噪需要语音唤醒插件 1.2 或更新版本。
+- 无屏设备可通过本机 Go 后端向 Android 传递 `MESETTING <键> <值>` 保存设置，省略值可在日志查看当前已保存值，值为 `null` 可恢复默认。摄像头密码和小智 Token 不回显。开机启动支持 `start_on_boot`，兼容反向的旧键 `disable`。修改后重启应用可完整应用配置。
+- 修复 Android 5.0–5.1 的音频串流写入兼容性。
+
 ## 功能介绍
 #### [麻烦先看Go端的功能介绍，相同功能不再复述](https://github.com/zanjie1999/workdayAlarmClockGo)  
 

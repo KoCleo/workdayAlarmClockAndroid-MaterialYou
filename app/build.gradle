@@ -12,8 +12,8 @@ android {
         minSdk 14
         multiDexEnabled true
         targetSdk 32
-        versionCode 164
-        versionName "55.0"
+        versionCode 167
+        versionName "56.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }

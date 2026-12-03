@@ -305,7 +305,7 @@
                     android:contentDescription="上一首" app:srcCompat="@drawable/console_round_skip_previous"  />
                 <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/desk_play"
                     android:layout_width="56dp" android:layout_height="56dp" android:scaleType="centerInside"
-                    android:contentDescription="播放" app:srcCompat="@drawable/console_round_play_pause"  />
+                    android:contentDescription="播放" app:srcCompat="@drawable/console_round_play_arrow"  />
                 <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/desk_next"
                     android:layout_width="48dp" android:layout_height="48dp" android:scaleType="centerInside"
                     android:contentDescription="下一首" app:srcCompat="@drawable/console_round_skip_next"  />

@@ -169,9 +169,10 @@ internal fun ImageView.enlargeTransportGlyph(padding: Int = 7) {
 internal fun LinearLayout.spaceTransportCard(play: View, cardWidth: Int, compact: Boolean = false,
     bottomPadding: Int? = null) {
     val controls = play.parent as LinearLayout
-    val desiredSide = context.dp(if (compact) 48 else 54)
+    val desiredSide = context.dp(if (compact) 50 else 58)
     val desiredPlay = context.dp(if (compact) 56 else 64)
-    val scale = minOf(1f, cardWidth.toFloat() / (desiredSide * 2 + desiredPlay))
+    val minimumGap = context.dp(6)
+    val scale = minOf(1f, cardWidth.toFloat() / (desiredSide * 2 + desiredPlay + minimumGap * 2))
     val normalSize = (desiredSide * scale).toInt().coerceAtLeast(1)
     val playSize = (desiredPlay * scale).toInt().coerceAtLeast(1)
     for (index in 0 until controls.childCount) {
@@ -184,9 +185,11 @@ internal fun LinearLayout.spaceTransportCard(play: View, cardWidth: Int, compact
     row.topMargin = context.dp(if (compact) 10 else 17)
     controls.layoutParams = row
     val required = normalSize * 2 + playSize
-    val sidePadding = ((cardWidth - required) / 4).coerceIn(0, context.dp(16))
+    val sidePadding = ((cardWidth - required - minimumGap * 2) / 4).coerceIn(0, context.dp(16))
     setPadding(sidePadding, context.dp(if (compact) 16 else 30), sidePadding, bottomPadding ?: context.dp(if (compact) 20 else 34))
-    val gap = ((cardWidth - sidePadding * 2 - required) / 2).coerceIn(0, context.dp(12))
+    val availableGap = ((cardWidth - sidePadding * 2 - required) / 2).coerceAtLeast(0)
+    // Keep the transport row slightly narrower than the seek bar.
+    val gap = (availableGap - context.dp(15)).coerceIn(minOf(minimumGap, availableGap), context.dp(30))
     play.layoutParams = (play.layoutParams as LinearLayout.LayoutParams).apply {
         leftMargin = gap
         rightMargin = gap

@@ -577,7 +577,7 @@ class DeskActivity : ScreenShapeActivity() {
         if (listAutoWallpaperFiles().size > 1) entries += MaterialMenuEntry(5, wallpaper, "下一张壁纸")
         entries += listOf(toggle(wallpaper, "深色遮罩", MeSettings.KEY_DESK_MASK),
             toggle(wallpaper, "屏幕常亮", MeSettings.KEY_DESK_KEEP_SCREEN_ON),
-            toggle(clock, "不显示秒", MeSettings.KEY_TSS, true),
+            toggle(clock, "显示秒", MeSettings.KEY_SHOW_SECONDS),
             toggle(clock, "24 小时制", MeSettings.KEY_T24, true),
             toggle(clock, "显示歌词", MeSettings.KEY_LYRICS),
             MaterialMenuEntry(6, clock, "歌词 / 信息位置", if (loadLyricsPosition() == LYRICS_NONE) "不显示" else "自动避让顶部组件"))
@@ -1618,6 +1618,8 @@ class DeskActivity : ScreenShapeActivity() {
             if (::playButton.isInitialized) {
                 if (playButton.isSelected != showPause) {
                     playButton.isSelected = showPause
+                    // Use a direct vector to keep the glyph centered on older Android versions.
+                    playButton.setImageResource(if (showPause) R.drawable.console_round_pause else R.drawable.console_round_play_arrow)
                 }
                 val description = if (showPause) "暂停" else "播放"
                 if (playButton.contentDescription?.toString() != description) {
@@ -1628,7 +1630,7 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     private fun configureClockFormat() {
-        val showSeconds = !MeSettings.isEnabled(this, MeSettings.KEY_TSS, true)
+        val showSeconds = MeSettings.isEnabled(this, MeSettings.KEY_SHOW_SECONDS)
         val hour = if (MeSettings.isEnabled(this, MeSettings.KEY_T24, true)) "HH:mm" else "h:mm"
         timeFormat = SimpleDateFormat(if (showSeconds) "$hour:ss" else hour, Locale.CHINA)
     }

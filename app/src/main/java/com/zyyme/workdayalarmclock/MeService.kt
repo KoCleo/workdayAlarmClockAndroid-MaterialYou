@@ -1298,6 +1298,7 @@ class MeService : Service() {
     }
 
     override fun onDestroy() {
+        clearLyrics()
         XiaozhiAssistant.shutdown()
         stopMediaTrackLongPress()
         stopMediaPlayLongPress()
@@ -1710,6 +1711,34 @@ class MeService : Service() {
                 Runtime.getRuntime().exec(arrayOf("su", "-c", "reboot"))
             } else if (s == "STARTAP") {
                 startAp()
+            } else if (s.startsWith("MESETTING ")) {
+                if (!fromPipe) return // Only the local backend pipe may access app preferences.
+                // MESETTING <key>        读当前值到日志
+                // MESETTING <key> <值>   写入；值为 null 时删除，恢复默认
+                val rest = s.substring(10)
+                val sep = rest.indexOf(' ')
+                if (sep <= 0) {
+                    val key = rest.trim()
+                    if (key == MeSettings.KEY_XIAOZHI_TOKEN || key == MeSettings.KEY_CAMERA_PASSWORD) {
+                        print2LogView("不在日志中显示此设置: $key")
+                    } else if (key.isNotEmpty()) {
+                        print2LogView("$key=${MeSettings.getRaw(this, key) ?: "null"}")
+                    }
+                } else {
+                    val key = rest.substring(0, sep)
+                    val value = rest.substring(sep + 1).trim()
+                    if (value == "null") {
+                        if (MeSettings.removeRaw(this, key)) {
+                            print2LogView("已恢复默认 $key")
+                        } else {
+                            print2LogView("未删除（未知键）: $key")
+                        }
+                    } else if (MeSettings.setRaw(this, key, value)) {
+                        print2LogView("已保存设置 $key")
+                    } else {
+                        print2LogView("设置未写入（未知键或值类型不对）: $key")
+                    }
+                }
             } else if (s == "HASUPDATE") {
                 // go检测到有新版本，在菜单里「立即更新」的显示
                 MeUpdater.onHasUpdate()
@@ -2387,9 +2416,18 @@ class MeService : Service() {
             lyricLines = emptyList()
             lyricVersion
         }
+        requestLyrics(songId, version, attempt = 1)
+    }
+
+    private fun isCurrentLyricRequest(songId: String, version: Int): Boolean =
+        version == lyricVersion && currentSongId == songId &&
+            MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+
+    private fun requestLyrics(songId: String, version: Int, attempt: Int) {
         Thread {
             var connection: HttpURLConnection? = null
             try {
+                if (!isCurrentLyricRequest(songId, version)) return@Thread
                 connection = URL("http://music.163.com/api/song/lyric?lv=-1&tv=-1&id=$songId")
                     .openConnection() as HttpURLConnection
                 UnsafeHttps.configure(connection)
@@ -2400,6 +2438,8 @@ class MeService : Service() {
                     throw IOException("HTTP ${connection.responseCode}")
                 }
                 val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                val code = json.optInt("code", HttpURLConnection.HTTP_OK)
+                if (code == 429 || code in 500..599) throw IOException("Lyrics API $code")
                 val result = if (json.optBoolean("pureMusic")) {
                     emptyList()
                 } else {
@@ -2426,13 +2466,19 @@ class MeService : Service() {
 
                 // 切歌后丢弃旧请求返回的歌词
                 synchronized(this) {
-                    if (version == lyricVersion && currentSongId == songId &&
-                        MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) {
-                        lyricLines = result
-                    }
+                    if (isCurrentLyricRequest(songId, version)) lyricLines = result
                 }
             } catch (e: Exception) {
-                print2LogView("获取歌词失败: ${e.message}")
+                if (isCurrentLyricRequest(songId, version)) {
+                    if (attempt < 3) {
+                        mainHandler.postDelayed({ requestLyrics(songId, version, attempt + 1) }, attempt * 1500L)
+                    } else {
+                        synchronized(this) {
+                            if (isCurrentLyricRequest(songId, version)) lyricSongId = null
+                        }
+                        print2LogView("获取歌词失败: ${e.message}")
+                    }
+                }
             } finally {
                 connection?.disconnect()
             }
