@@ -12,7 +12,8 @@ import org.json.JSONObject
 object MeSettings {
     private const val PREFS_NAME = "me_settings"
 
-    const val KEY_DISABLE = "disable"
+    const val KEY_START_ON_BOOT = "start_on_boot"
+    private const val LEGACY_KEY_DISABLE = "disable"
     const val KEY_NO_SCREEN = "no_screen"
     const val KEY_CLOCK = "clock"
     const val KEY_DESK_CLOCK = "desk_clock"
@@ -23,7 +24,7 @@ object MeSettings {
     const val KEY_LANDSCAPE = "landscape"
     const val KEY_VERTICAL = "vertical"
     const val KEY_ROUND = "round"
-    /** 吧唧模式：只显示壁纸，点一下才出时间/播放界面 */
+    /** 电子徽章模式：全屏壁纸与顶部小号时钟。 */
     const val KEY_BADGE_MODE = "badge_mode"
     const val KEY_AP = "ap"
     const val KEY_AUTO_BACK_CLOCK = "auto_back_clock"
@@ -48,7 +49,6 @@ object MeSettings {
     const val KEY_CAMERA_BRIGHTNESS_INTERVAL = "camera_brightness_interval"
     const val KEY_CAMERA_FACE_WAKE = "camera_face_wake"
     const val KEY_DESK_MASK = "desk_mask"
-    const val KEY_DESK_LIGHT_TEXT = "desk_light_text"
     const val KEY_DESK_KEEP_SCREEN_ON = "desk_keep_screen_on"
     const val KEY_DESK_SLOT_TOP_LEFT = "desk_slot_top_left"
     const val KEY_DESK_SLOT_TOP_RIGHT = "desk_slot_top_right"
@@ -113,14 +113,20 @@ object MeSettings {
     }
 
     fun isEnabled(context: Context, key: String, defaultValue: Boolean = false): Boolean {
-        return preferences(context).getBoolean(key, defaultValue)
+        return readEnabled(preferences(context), key, defaultValue)
     }
 
     fun getEnabledKeys(context: Context, keys: Iterable<String>): Set<String> {
         val preferences = preferences(context)
         return keys.filterTo(mutableSetOf()) { key ->
-            preferences.getBoolean(key, false)
+            readEnabled(preferences, key, false)
         }
+    }
+
+    private fun readEnabled(prefs: android.content.SharedPreferences, key: String, defaultValue: Boolean): Boolean {
+        if (key != KEY_START_ON_BOOT) return prefs.getBoolean(key, defaultValue)
+        // New installations start on boot; upgrades keep the previous explicit opt-out.
+        return prefs.getBoolean(key, !prefs.getBoolean(LEGACY_KEY_DISABLE, false))
     }
 
     fun setEnabled(context: Context, key: String, enabled: Boolean) {

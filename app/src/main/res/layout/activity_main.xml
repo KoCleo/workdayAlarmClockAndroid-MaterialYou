@@ -1,112 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    xmlns:tools="http://schemas.android.com/tools"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    tools:context=".MainActivity">
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:background="?attr/colorSurface"
+    android:focusableInTouchMode="true">
 
-    <!-- 下面的滚动日志 -->
-    <ScrollView
-        android:id="@+id/scrollView"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        tools:layout_editor_absoluteX="1dp"
-        tools:layout_editor_absoluteY="1dp">
-
-        <LinearLayout
-            android:paddingTop="?attr/actionBarSize"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/logView"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="32dp"
-                android:text=""
-                android:textIsSelectable="true" />
-
-            <EditText
-                android:id="@+id/shellInput"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:autofillHints=""
-                android:imeOptions="actionSend"
-                android:inputType="text|textNoSuggestions"
-                android:hint="> Send to Shell" />
-
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbar" style="@style/Widget.Material3.Toolbar.Surface"
+        android:layout_width="match_parent" android:layout_height="48dp"
+        app:contentInsetStart="16dp" app:contentInsetEnd="4dp"
+        app:title="@string/app_name" app:titleTextColor="?attr/colorOnSurface"
+        app:titleTextAppearance="@style/TextAppearance.Workday.CompactTitle"
+        app:subtitleTextColor="?attr/colorOnSurfaceVariant" android:paddingRight="4dp">
+        <LinearLayout android:id="@+id/console_actions" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="end|center_vertical">
+            <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/iconStop"
+                style="@style/Widget.Workday.ConsoleAction" android:contentDescription="停止" app:srcCompat="@drawable/console_round_stop" />
+            <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/iconPrev"
+                style="@style/Widget.Workday.ConsoleAction" android:contentDescription="上一首" app:srcCompat="@drawable/console_round_skip_previous" />
+            <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/iconPlay"
+                style="@style/Widget.Workday.ConsoleAction" android:contentDescription="播放或暂停" app:srcCompat="@drawable/console_round_play_pause" />
+            <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/iconNext"
+                style="@style/Widget.Workday.ConsoleAction" android:contentDescription="下一首" app:srcCompat="@drawable/console_round_skip_next" />
+            <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/iconMenu"
+                style="@style/Widget.Workday.ConsoleAction" android:contentDescription="设置菜单" app:srcCompat="@drawable/menu_more_vert" />
         </LinearLayout>
+    </com.google.android.material.appbar.MaterialToolbar>
 
+    <FrameLayout android:id="@+id/curved_console_header" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:visibility="gone" android:focusable="true">
+        <TextView android:id="@+id/curved_console_title" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="top|center_horizontal"
+            android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"
+            android:gravity="center" android:text="@string/app_name" android:textColor="?attr/colorOnSurface"
+            android:textAppearance="@style/TextAppearance.Workday.CompactTitle" />
+        <TextView android:id="@+id/curved_console_ip" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="top|center_horizontal"
+            android:includeFontPadding="false" android:singleLine="true" android:ellipsize="end"
+            android:gravity="center" android:textColor="?attr/colorOnSurfaceVariant"
+            android:textAppearance="?attr/textAppearanceBodySmall" />
+    </FrameLayout>
+
+    <ScrollView android:id="@+id/scrollView" android:layout_width="match_parent"
+        android:layout_height="0dp" android:layout_weight="1" android:clipToPadding="false"
+        android:paddingLeft="16dp" android:paddingRight="16dp" android:paddingTop="12dp"
+        android:paddingBottom="8dp">
+        <TextView android:id="@+id/logView" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:textAppearance="?attr/textAppearanceBodySmall"
+            android:textColor="?attr/colorOnSurface" android:fontFamily="monospace"
+            android:lineSpacingExtra="1dp" android:textIsSelectable="true" />
     </ScrollView>
 
-    <!-- 顶栏 放下面他就会渲染在上层 -->
-    <androidx.appcompat.widget.Toolbar
-        android:id="@+id/toolbar"
-        android:layout_width="match_parent"
-        android:layout_height="?attr/actionBarSize"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent"
-        android:background="#90000000"
-        app:subtitle="咩咩"
-        app:title="@string/app_name" >
-
-        <ImageView
-            android:id="@+id/iconForward"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:layout_gravity="end"
-            android:contentDescription="快进"
-            android:src="@android:drawable/ic_media_ff" />
-
-        <ImageView
-            android:id="@+id/iconNext"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:layout_gravity="end"
-            android:contentDescription="下一首"
-            android:src="@drawable/icon_next" />
-
-        <ImageView
-            android:id="@+id/iconPlay"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:layout_gravity="end"
-            android:contentDescription="播放暂停"
-            android:src="@drawable/icon_play_pause" />
-
-        <ImageView
-            android:id="@+id/iconPrev"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:layout_gravity="end"
-            android:contentDescription="上一首"
-            android:src="@drawable/icon_previous" />
-
-        <ImageView
-            android:id="@+id/iconStop"
-            android:layout_width="32dp"
-            android:layout_height="match_parent"
-            android:layout_gravity="end"
-            android:contentDescription="停止"
-            android:src="@drawable/icon_stop" />
-
-        <ImageView
-            android:id="@+id/iconMenu"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:layout_gravity="end"
-            android:contentDescription="设置菜单"
-            android:src="@android:drawable/ic_menu_more" />
-
-<!--        <ImageView-->
-<!--            android:id="@+id/iconClock"-->
-<!--            android:layout_width="28dp"-->
-<!--            android:layout_height="match_parent"-->
-<!--            android:layout_gravity="end"-->
-<!--            android:src="@android:drawable/ic_lock_idle_alarm" />-->
-
-    </androidx.appcompat.widget.Toolbar>
-</androidx.constraintlayout.widget.ConstraintLayout>
+    <com.google.android.material.textfield.TextInputLayout
+        android:id="@+id/shell_field" style="@style/Widget.Material3.TextInputLayout.FilledBox"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginLeft="12dp" android:layout_marginRight="12dp"
+        android:layout_marginTop="2dp" android:layout_marginBottom="4dp"
+        app:hintEnabled="false" app:endIconMode="custom"
+        app:endIconDrawable="@drawable/console_round_send" app:endIconContentDescription="发送命令">
+        <com.google.android.material.textfield.TextInputEditText
+            android:id="@+id/shellInput" android:layout_width="match_parent"
+            android:layout_height="@dimen/console_shell_height" android:minHeight="@dimen/console_shell_height"
+            android:gravity="start|center_vertical" android:paddingTop="2dp" android:paddingBottom="2dp"
+            android:hint="&gt; Send to Shell" android:textSize="14sp"
+            android:inputType="textNoSuggestions" android:imeOptions="actionSend"
+            android:singleLine="true" />
+    </com.google.android.material.textfield.TextInputLayout>
+</LinearLayout>

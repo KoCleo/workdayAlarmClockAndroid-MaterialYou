@@ -16,12 +16,19 @@
 项目目录/app/libs/armeabi-v7a/libWorkdayAlarmClock.so
 项目目录/app/libs/arm64-v8a/libWorkdayAlarmClock.so
 项目目录/app/libs/x86/libWorkdayAlarmClock.so
+项目目录/app/libs/x86_64/libWorkdayAlarmClock.so
 ```
+`x86` 构建支持 32 位和 64 位模拟器；如果设备只列出 `x86_64`，需要把 Linux amd64 静态后端放进 `x86_64` 目录，不能复用 32 位文件。
 你可以把文件换成你自己的程序，使用本程序作为启动器  
 需要打包release包二进制文件才会被打包进去，然后安装启动  
 ```
 adb install -r .\app\release\app-release.apk ; adb shell am start -n com.zyyme.workdayalarmclock/.MainActivity
 ```
+
+## Android Studio 模拟器
+
+- 测试闹钟界面：运行配置选 `app`，在 **Build Variants** 中将 `:app` 设为 `x86Debug`。
+- 测试语音唤醒：另行安装 `:voicewake` 的 `debug` APK。若从 Android Studio 部署插件，在运行配置中将 **Launch** 设为 **Nothing**；插件没有启动界面，由主程序加载。`voicewake` 的 `debug` 包支持 `x86_64`，发布包的架构和最低系统版本不变。
 
 ## 功能介绍
 #### [麻烦先看Go端的功能介绍，相同功能不再复述](https://github.com/zanjie1999/workdayAlarmClockGo)  
@@ -188,6 +195,9 @@ http://设备IP:8880/abc/brightness
 接口返回纯文本数字 `0`～`4`，例如 `3`。
 
 
+### 屏幕形状
+设置页顶部的「显示模式」可手动切换方屏、圆屏、平切，选择仅对本应用生效。未手动选择时默认方屏，不读取系统启动器的显示模式。前台页面切换形状后立即重排，无需重启。301A 平切轮廓的校准比例集中定义在 `ScreenOutline.FLAT_CENTER_Y_RATIO`，其他平切设备需以实机截图重新校准。
+
 ### 时钟模式 （智能手表）
 点击控制台顶栏任意非右侧按钮的位置，或者点击常驻的通知，即可开启，或是作为双击电源键打开的相机来打开，勾选 时钟模式 可以默认启动到时钟模式  
 
@@ -197,29 +207,20 @@ http://设备IP:8880/abc/brightness
 圆形屏幕拥有环形的进度条  
 <img width="400" alt="image" src="https://github.com/user-attachments/assets/5ad8cfaa-3ea5-47ed-a02c-1c3f384e6a9b" />
 
-短按显示时间（如果开启了吧唧模式）
-短按显示播放控件  
-双击唤醒小智（如果开启了）  
-长按熄屏（如果给了设备管理员权限）  
-上划显示菜单
+- 普通模式下，竖屏上下显示小时和分钟，横屏显示一行时间。播放歌词时显示当前行，长歌词会滚动。
+- 点一下空白处显示播放与进度控制、返回控制台和菜单；再次点空白处隐藏，或在无操作 10 秒后收起。
+- 右上角菜单或上滑打开小屏时钟设置。双击仍可唤醒小智（启用时），长按仍可熄屏（已授予设备管理员权限）。
+- 电子徽章模式下，点击空白处也可打开播放操作。
 
-<img width="400" alt="image" src="https://github.com/user-attachments/assets/a3f69300-36c5-4261-a315-b4e761aa439b" />
-
-在小尺寸屏幕上控件会铺满屏幕：  
-<img width="400" alt="image" src="https://github.com/user-attachments/assets/3ef627bc-c870-4f0e-bacc-b5c7dd8cff04" />
-
-在稍大屏的幕上会居中显示：  
-<img width="400" alt="image" src="https://github.com/user-attachments/assets/e7bd4131-0524-4035-9042-31ae83e0ddd7" />
-
-开启吧唧模式后会只显示图片，可以设置多张图片，在菜单中切换，每小时自动切换，支持图片和视频（同 大屏时钟模式）
+开启电子徽章模式后，图片或视频会铺满背景，缩小后的横排时间显示在顶部，字体颜色根据壁纸自动切换。支持设置多张壁纸、手动切换及每小时自动轮换。
 
 ### 大屏时钟模式
 在右上角菜单中勾选 使用大屏时钟 即可开启，再点击顶部空白区域即可进入，勾选 时钟模式 可以默认启动到时钟模式  
 <img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/8de92b6d-7a15-4380-a721-4c5a14292a18" />  
-长按中间的空白区域，可以进入设置，调节各个组件的位置和设置壁纸  
+大屏时钟只使用横屏。短按空白处仅显示或隐藏顶部的返回、停止和菜单按钮，顶部操作也会在无操作 10 秒后收起。可在菜单给左上、右上、左下、右下设置组件；选择「播放控制」后，播放控件直接显示在该角落，不再弹出浮窗。歌词默认在顶部；如果左上或右上配置了组件，则移到屏幕中间。仍可在菜单中关闭歌词 / 信息栏。
 也可以长按方向键确认键或回车键打开设置；设置打开后可用方向键移动、确认键或回车键选择  
 将图片放到内置存储的 `zyymeWallpaper` 中可每小时随机轮换  
-界面为横屏设计，但是不限制屏幕方向，你看可以自行旋转屏幕  
+大屏时钟会按横竖屏调整布局。默认时间和日期位于左下角；时钟文字与菜单明暗会随壁纸亮度自动切换，播放浮层保持半透明黑色。
 
 41.0开始支持mp4格式的视频作为壁纸（具体什么编码看你设备的解码器支持什么，一般avc）
 

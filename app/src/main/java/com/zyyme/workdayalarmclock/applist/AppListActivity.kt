@@ -5,6 +5,10 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.graphics.Color
+import androidx.appcompat.content.res.AppCompatResources
+import androidx.core.graphics.drawable.DrawableCompat
+import androidx.core.widget.TextViewCompat
 import android.os.Handler
 import android.os.Bundle
 import android.os.Looper
@@ -14,16 +18,30 @@ import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
-import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.ViewCompat
+import com.google.android.material.R.attr
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.zyyme.workdayalarmclock.colorRole
+import com.zyyme.workdayalarmclock.materialStateLayer
+import com.zyyme.workdayalarmclock.styleIcon
+import com.zyyme.workdayalarmclock.tonalSurface
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.zyyme.workdayalarmclock.HomeLauncherActivity
 import com.zyyme.workdayalarmclock.MeSettings
+import com.zyyme.workdayalarmclock.ScreenShapeActivity
+import com.zyyme.workdayalarmclock.ScreenViewportRows
+import com.zyyme.workdayalarmclock.fitHeader
+import com.zyyme.workdayalarmclock.listEndInset
+import com.zyyme.workdayalarmclock.setSafePadding
+import com.zyyme.workdayalarmclock.dp
 import com.zyyme.workdayalarmclock.R
 import com.zyyme.workdayalarmclock.StartupAppHelper
 import java.util.concurrent.Executors
@@ -32,9 +50,10 @@ import java.util.concurrent.Executors
  * 应用列表
  * 实现一个简单的启动器功能，目的是代替启动器实现开机启动
  */
-class AppListActivity : AppCompatActivity() {
+class AppListActivity : ScreenShapeActivity() {
 
     private lateinit var adapter: AppAdapter
+    private lateinit var viewportRows: ScreenViewportRows
     private lateinit var etSearch: EditText
     private val mainHandler = Handler(Looper.getMainLooper())
     private val appLoadExecutor = Executors.newSingleThreadExecutor()
@@ -47,11 +66,28 @@ class AppListActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        DynamicColors.applyToActivityIfAvailable(this)
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
         setContentView(R.layout.activity_app_list)
+        findViewById<View>(R.id.ll_top_bar).setBackgroundColor(tonalSurface(.06f))
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
 
         val rootView = findViewById<View>(R.id.root_app_list)
         val btnBack = findViewById<ImageButton>(R.id.btn_back)
         etSearch = findViewById(R.id.et_search)
+        btnBack.styleIcon(Color.TRANSPARENT, colorRole(attr.colorOnSurface), inset = 4,
+            focusInk = colorRole(attr.colorPrimary))
+        ViewCompat.setBackground(etSearch, materialStateLayer(tonalSurface(.09f), colorRole(attr.colorPrimary), 22))
+        etSearch.setPadding(dp(14), dp(6), dp(14), dp(6))
+        AppCompatResources.getDrawable(this, R.drawable.app_search)?.let { icon ->
+            val tinted = DrawableCompat.wrap(icon).mutate()
+            DrawableCompat.setTint(tinted, colorRole(attr.colorOnSurfaceVariant))
+            TextViewCompat.setCompoundDrawablesRelativeWithIntrinsicBounds(etSearch, tinted, null, null, null)
+            etSearch.compoundDrawablePadding = dp(10)
+        }
         val rvApps = findViewById<RecyclerView>(R.id.rv_apps)
         // 列表
         rvApps.layoutManager = LinearLayoutManager(this)
@@ -81,6 +117,27 @@ class AppListActivity : AppCompatActivity() {
             showAppMenu(appInfo)
         })
         rvApps.adapter = adapter
+        rvApps.isVerticalScrollBarEnabled = false
+        viewportRows = ScreenViewportRows(screenShape, rvApps, rvApps) { row, left, right ->
+            val icon = row.findViewById<View>(R.id.iv_app_icon) ?: return@ScreenViewportRows
+            val title = row.findViewById<View>(R.id.tv_app_name)
+            icon.translationX = left.toFloat()
+            title.translationX = left.toFloat()
+            title.pivotX = 0f
+            val available = title.width - left - right
+            val scale = (available.toFloat() / title.width.coerceAtLeast(1)).coerceIn(.78f, 1f)
+            title.scaleX = scale
+            title.scaleY = scale
+            title.alpha = ((available - dp(30)) / dp(64).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        }
+        rvApps.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) = viewportRows.schedule()
+        })
+        rvApps.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> viewportRows.schedule() }
+        rvApps.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+            override fun onChildViewAttachedToWindow(view: View) = viewportRows.schedule()
+            override fun onChildViewDetachedFromWindow(view: View) = Unit
+        })
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -111,6 +168,21 @@ class AppListActivity : AppCompatActivity() {
         loadAppsAsync()
     }
 
+    override fun onScreenOutlineChanged() {
+        if (!::viewportRows.isInitialized) return
+        screenShape.fitHeader(findViewById(R.id.ll_top_bar), headerHeight = dp(48),
+            desiredWidth = if (screenShape.geometry.mode == com.zyyme.workdayalarmclock.ScreenMode.FLAT) dp(156) else null)
+        val list = findViewById<RecyclerView>(R.id.rv_apps)
+        val bottom = screenShape.listEndInset(dp(68))
+        val lp = list.layoutParams as ViewGroup.MarginLayoutParams
+        if (lp.bottomMargin != bottom) {
+            lp.bottomMargin = bottom
+            list.layoutParams = lp
+        }
+        list.setSafePadding(0, dp(4), 0, dp(4))
+        viewportRows.schedule()
+    }
+
     private fun showAppMenu(appInfo: AppInfo) {
         val isStartupApp = StartupAppHelper.isStartupApp(this, appInfo.packageName)
         val items = arrayOf(
@@ -121,7 +193,7 @@ class AppListActivity : AppCompatActivity() {
             "返回"
         )
 
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(appInfo.name)
             .setItems(items) { _, which ->
                 when (which) {

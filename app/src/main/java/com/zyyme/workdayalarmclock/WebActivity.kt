@@ -17,9 +17,8 @@ import android.widget.ImageButton
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 
-class WebActivity : AppCompatActivity() {
+class WebActivity : ScreenShapeActivity() {
     companion object {
         const val EXTRA_URL = "url"
         private const val CONTROL_URL = "http://127.0.0.1:8080"
@@ -33,9 +32,15 @@ class WebActivity : AppCompatActivity() {
     private var currentTitle: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
+    override fun onScreenOutlineChanged() {
+        screenShape.fitHeader(findViewById(R.id.web_toolbar), findViewById(R.id.web_view),
+            headerHeight = dp(40), desiredWidth = if (screenShape.geometry.mode == ScreenMode.FLAT) dp(148) else null)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         currentUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() } ?: CONTROL_URL
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
         setContentView(R.layout.activity_web)
 
         webView = findViewById(R.id.web_view)

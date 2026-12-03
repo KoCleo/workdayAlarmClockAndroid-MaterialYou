@@ -13,6 +13,9 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.R.attr
+import com.zyyme.workdayalarmclock.colorRole
+import com.zyyme.workdayalarmclock.styleFullWidthListRow
 import com.zyyme.workdayalarmclock.R
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -42,6 +45,8 @@ class AppAdapter(
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
         val view = LayoutInflater.from(parent.context).inflate(R.layout.item_app, parent, false)
+        val context = view.context
+        view.styleFullWidthListRow(context.colorRole(attr.colorOnSurface))
         return ViewHolder(view)
     }
 

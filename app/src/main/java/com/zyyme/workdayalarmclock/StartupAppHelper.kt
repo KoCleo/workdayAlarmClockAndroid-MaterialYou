@@ -180,8 +180,8 @@ object StartupAppHelper {
 
     private fun startOriginalBootLogic(context: Context, accessibility: Boolean) {
         Log.v("workdayAlarmClock", "startAtBooted")
-        if (MeSettings.isEnabled(context, MeSettings.KEY_DISABLE)) {
-            Log.v("workdayAlarmClock", "disabledisabledisable 开机不启动")
+        if (!MeSettings.isEnabled(context, MeSettings.KEY_START_ON_BOOT)) {
+            Log.v("workdayAlarmClock", "开机启动已关闭")
             return
         }
 

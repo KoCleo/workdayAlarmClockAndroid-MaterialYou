@@ -43,6 +43,10 @@ android {
         }
         debug {
             minifyEnabled false
+            // Add 64-bit-only emulators to the default ABIs for debug builds.
+            ndk {
+                abiFilters "x86_64"
+            }
         }
     }
 

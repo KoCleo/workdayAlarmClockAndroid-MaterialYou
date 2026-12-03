@@ -1,19 +1,20 @@
 package com.zyyme.workdayalarmclock
 
 import android.app.Activity
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.R.attr
+import androidx.core.content.res.ResourcesCompat
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.LayerDrawable
-import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -45,9 +46,8 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
 import androidx.core.content.FileProvider
-import androidx.core.graphics.drawable.DrawableCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -70,7 +70,7 @@ import kotlin.math.roundToInt
  * 大屏时钟模式
  * 触屏音箱桌面时钟模式
  */
-class DeskActivity : AppCompatActivity() {
+class DeskActivity : ScreenShapeActivity() {
     companion object {
         @Volatile
         var me: DeskActivity? = null
@@ -87,9 +87,8 @@ class DeskActivity : AppCompatActivity() {
         private const val CONTENT_TODO = 4
         private const val CONTENT_PINNED_APPS = 5
 
-        private const val LYRICS_TOP = 0
-        private const val LYRICS_BOTTOM = 1
         private const val LYRICS_NONE = 2
+        private const val LYRICS_ADAPTIVE = 3
         private const val HOUR_MILLIS = 60L * 60L * 1000L
         private const val CONFIRM_LONG_PRESS_DELAY_MS = 900L
 
@@ -109,7 +108,6 @@ class DeskActivity : AppCompatActivity() {
     )
     private val defaultSlots = intArrayOf(CONTENT_NONE, CONTENT_NONE, CONTENT_TIME, CONTENT_PLAYER)
     private val slotValues = defaultSlots.copyOf()
-    private val baseIconDrawables = mutableMapOf<Int, Drawable>()
 
     private lateinit var wallpaperView: ImageView
     private lateinit var wallpaperVideoView: CenterCropVideoSurfaceView
@@ -118,6 +116,9 @@ class DeskActivity : AppCompatActivity() {
     private var videoWallpaperFile: File? = null
     private lateinit var framebufferOverlay: ImageView
     private lateinit var overlayContainer: View
+    private lateinit var transport: FrameLayout
+    private lateinit var lyricsHost: FrameLayout
+    private var showTopControls = false
     private lateinit var maskView: View
     private lateinit var grid: LinearLayout
     private lateinit var timePanel: LinearLayout
@@ -131,12 +132,9 @@ class DeskActivity : AppCompatActivity() {
     private var pinnedAppsLoadGeneration = 0
     private lateinit var timeView: TextView
     private lateinit var dateView: TextView
+    private val clockInkBounds = android.graphics.Rect()
     private lateinit var echoRowView: View
     private lateinit var echoView: TextView
-    private lateinit var volumeControlView: View
-    private lateinit var volumeIconView: ImageView
-    private lateinit var volumeProgressView: SeekBar
-    private lateinit var volumePercentView: TextView
     private lateinit var progressView: SeekBar
     private lateinit var positionView: TextView
     private lateinit var durationView: TextView
@@ -145,24 +143,24 @@ class DeskActivity : AppCompatActivity() {
     private lateinit var prevButton: ImageButton
     private lateinit var playButton: ImageButton
     private lateinit var nextButton: ImageButton
-    private lateinit var stopButton: ImageButton
     private lateinit var alarmStopButton: Button
 
     private var wallpaperBitmap: Bitmap? = null
+    private var useLightWallpaperText = true
+    private var wallpaperToneGeneration = 0
+    private var sampledVideoWallpaper: File? = null
+    private var sampledVideoTone: Boolean? = null
     private var framebufferBitmap: Bitmap? = null
     private lateinit var framebufferVideoView: FramebufferVideoSurfaceView
     private lateinit var framebufferVideoContainer: FrameLayout
     private var framebufferStreaming = false
-    private val hideFramebufferControlsRunnable = Runnable {
-        if (framebufferStreaming && !alarmMode) overlayContainer.visibility = View.GONE
-    }
+    private val hideTransportRunnable = Runnable { setTopControlsVisible(false) }
     private var pendingWallpaperUri: Uri? = null
     private val autoWallpaperDirectory = File("/sdcard/zyymeWallpaper")
     private var autoWallpaperFiles = emptyList<File>()
     private var autoWallpaperIndex = -1
     private var currentAutoWallpaper: File? = null
     private var isUserSeeking = false
-    private var isUserAdjustingVolume = false
     private var systemNavigationDialogCount = 0
     private var confirmKeyDownCode = 0
     private var confirmKeyLongPressTriggered = false
@@ -192,7 +190,7 @@ class DeskActivity : AppCompatActivity() {
     var isKeepScreenOn = false
 
     private var timeFormat = SimpleDateFormat("h:mm:ss", Locale.CHINA)
-    private val dateFormat = SimpleDateFormat("yyyy年M月d日 EEEE", Locale.CHINA)
+    private val dateFormat = SimpleDateFormat("M月d日 E", Locale.CHINA)
     private val weatherDateFormat = SimpleDateFormat("M月d日 E", Locale.CHINA)
 
     private val refreshRunnable = object : Runnable {
@@ -270,13 +268,10 @@ class DeskActivity : AppCompatActivity() {
                 "${weatherDateFormat.format(now)} $weather"
             }
             setTextIfChanged(dateView, date)
-            service?.lastEcho?.let {
-                setTextIfChanged(echoView, it)
-            }
+            setTextIfChanged(echoView, service.mediaPanelTitle(getString(R.string.clock_idle_title)))
             val position = service?.getPlaybackPosition()
             ensureLyricsRefresh(position)
-            updateProgress(position, service?.getPlaybackDuration() ?: 0)
-            updateVolumeControl()
+            updateProgress(position, service?.getPlaybackDuration() ?: 0, service?.isMediaPlaying() == true)
             handler.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L)
         }
     }
@@ -295,6 +290,7 @@ class DeskActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         me = this
         super.onCreate(savedInstanceState)
+        DynamicColors.applyToActivityIfAvailable(this)
         MeSettings.ensureFlagsLoaded(this)
         returnPackage = intent.getStringExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE)
 
@@ -302,11 +298,6 @@ class DeskActivity : AppCompatActivity() {
             startService(Intent(this, MeService::class.java))
         }
         showAboveLockScreen()
-        if (resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE &&
-            MeSettings.isEnabled(this, MeSettings.KEY_LANDSCAPE)
-        ) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        }
 
         setFullscreen()
         setContentView(R.layout.activity_desk)
@@ -329,7 +320,6 @@ class DeskActivity : AppCompatActivity() {
             MeService.me?.fbinfoX = content.width
             MeService.me?.fbinfoY = content.height
         }
-        handler.post(nonLyricsRefreshRunnable)
         scheduleHourlyUpdates()
     }
 
@@ -346,6 +336,7 @@ class DeskActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        handler.post(nonLyricsRefreshRunnable)
         startVideoWallpaper()
         setFramebufferStreaming(FramebufferFrameRenderer.isStreaming())
         FramebufferFrameRenderer.requestLatestFrame()
@@ -353,6 +344,10 @@ class DeskActivity : AppCompatActivity() {
 
     override fun onStop() {
         isActivityStarted = false
+        handler.removeCallbacks(nonLyricsRefreshRunnable)
+        handler.removeCallbacks(refreshRunnable)
+        lyricsRefreshScheduled = false
+        setTopControlsVisible(false)
         releaseWallpaperPlayer()
         super.onStop()
     }
@@ -376,7 +371,7 @@ class DeskActivity : AppCompatActivity() {
         grid.post {
             sizePanels()
             applyConfiguredLayout()
-            if (alarmMode) showAlarmControls(true)
+            if (alarmMode) showAlarmControls(true) else setTopControlsVisible(false)
         }
         MeService.me?.syncLyricsSetting()
         MeService.me?.requestWeatherIfNeeded()
@@ -435,6 +430,8 @@ class DeskActivity : AppCompatActivity() {
         framebufferVideoView = findViewById(R.id.desk_framebuffer_texture)
         setupFramebufferVideoView()
         overlayContainer = findViewById(R.id.desk_overlay_container)
+        transport = findViewById(R.id.desk_transport)
+        lyricsHost = findViewById(R.id.desk_lyrics_host)
         maskView = findViewById(R.id.desk_mask)
         grid = findViewById(R.id.desk_grid)
         timePanel = findViewById(R.id.desk_time_panel)
@@ -453,14 +450,11 @@ class DeskActivity : AppCompatActivity() {
                 updateLyricsLayout()
             }
         })
-        timeView = findViewById(R.id.desk_time)
+        timeView = findViewById<TextView>(R.id.desk_time).apply { typeface = ResourcesCompat.getFont(this@DeskActivity, R.font.zyymeclock) }
         dateView = findViewById(R.id.desk_date)
+        timePanel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignDateToTime() }
         echoRowView = findViewById(R.id.desk_echo_row)
         echoView = findViewById(R.id.desk_echo)
-        volumeControlView = findViewById(R.id.desk_volume_control)
-        volumeIconView = findViewById(R.id.desk_volume_icon)
-        volumeProgressView = findViewById(R.id.desk_volume_progress)
-        volumePercentView = findViewById(R.id.desk_volume_percent)
         progressView = findViewById(R.id.desk_progress)
         positionView = findViewById(R.id.desk_position)
         durationView = findViewById(R.id.desk_duration)
@@ -469,25 +463,28 @@ class DeskActivity : AppCompatActivity() {
         prevButton = findViewById(R.id.desk_prev)
         playButton = findViewById(R.id.desk_play)
         nextButton = findViewById(R.id.desk_next)
-        stopButton = findViewById(R.id.desk_stop)
         alarmStopButton = findViewById(R.id.desk_alarm_stop)
     }
 
     private fun bindActions() {
-        framebufferOverlay.setOnClickListener {
-            showFramebufferControlsForTenSeconds()
+        framebufferOverlay.setOnClickListener { setTopControlsVisible(true) }
+        findViewById<View>(R.id.desk_exit).setOnClickListener { returnToMain(toConsole = true) }
+        findViewById<View>(R.id.desk_stop).setOnClickListener {
+            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
+            scheduleTransportHide()
         }
+        findViewById<View>(R.id.desk_menu).setOnClickListener { showDeskMenu() }
         prevButton.setOnClickListener {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            scheduleTransportHide()
         }
         playButton.setOnClickListener {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            scheduleTransportHide()
         }
         nextButton.setOnClickListener {
             MeService.me?.keyHandleAction(2147483645)
-        }
-        stopButton.setOnClickListener {
-            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
+            scheduleTransportHide()
         }
         alarmStopButton.setOnClickListener {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
@@ -501,38 +498,28 @@ class DeskActivity : AppCompatActivity() {
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
                 isUserSeeking = true
+                handler.removeCallbacks(hideTransportRunnable)
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
                 MeService.me?.seekPlaybackTo(seekBar?.progress ?: 0)
                 isUserSeeking = false
+                scheduleTransportHide()
             }
         })
-        progressTimesView.setOnTouchListener { _, event -> forwardTouchToProgress(event) }
-        progressView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            progressView.post { alignProgressTimesToTrack() }
+        progressView.setOnKeyListener { _, keyCode, event ->
+            if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return@setOnKeyListener false
+            if (event.action == KeyEvent.ACTION_UP) {
+                MeService.me?.seekPlaybackTo(progressView.progress)
+                isUserSeeking = false
+                scheduleTransportHide()
+                true
+            } else {
+                isUserSeeking = true
+                handler.removeCallbacks(hideTransportRunnable)
+                false
+            }
         }
-        progressView.post { alignProgressTimesToTrack() }
-
-        volumeProgressView.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    volumePercentView.text = "$progress%"
-                    setMediaVolumePercent(progress)
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                isUserAdjustingVolume = true
-            }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                isUserAdjustingVolume = false
-                updateVolumeControl()
-            }
-        })
-        volumeControlView.setOnTouchListener { _, event -> forwardTouchToVolume(event) }
-        updateVolumeControl()
 
         todoView.setOnClickListener {
             todoView.text = "正在刷新..."
@@ -548,28 +535,21 @@ class DeskActivity : AppCompatActivity() {
         val menuGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
-            /**
-             * 单击屏幕中间这块空白区：小智启用时开始对话（会话中则是打断重听）。
-             *
-             * 用 onSingleTapConfirmed 而不是 onSingleTapUp：后者在双击的第一下也会先回调，
-             * 会和下面的"双击锁屏"打架（锁屏前顺手唤醒一次小智）。
-             * 代价是单击要等双击超时（约 300ms）才生效，正好和硬件键那套一致。
-             */
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                val handled = XiaozhiAssistant.start()
-                if (handled) MeService.me?.print2LogView("单击触发区 唤醒小智")
-                return handled
-            }
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean = menuTrigger.performClick()
+
+            override fun onLongPress(e: MotionEvent) { menuTrigger.performLongClick() }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                lockScreenIfPermitted()
+                if (MeSettings.xiaozhiEnabled) XiaozhiAssistant.start() else lockScreenIfPermitted()
                 return true
             }
         })
+        menuTrigger.setOnClickListener { setTopControlsVisible(!showTopControls) }
+        menuTrigger.isFocusable = true
         menuTrigger.setOnLongClickListener(longClickListener)
         menuTrigger.setOnTouchListener { _, event ->
             menuGestureDetector.onTouchEvent(event)
-            false
+            true
         }
     }
 
@@ -579,100 +559,40 @@ class DeskActivity : AppCompatActivity() {
         })
     }
 
-    private fun showDeskMenu() {
-        val slotNames = arrayOf("↖左上角", "↗右上角", "↙左下角", "↘右下角")
-        val slotContentNames = arrayOf("不显示", "时间日期", "播放控制", "待办事项", "置顶应用")
-        val lyricsPositionNames = arrayOf("顶部", "底部", "不显示")
-        val lyricsPosition = loadLyricsPosition()
-        val maskEnabled = MeSettings.isEnabled(this, MeSettings.KEY_DESK_MASK)
-        val lightText = MeSettings.isEnabled(this, MeSettings.KEY_DESK_LIGHT_TEXT, true)
-        val keepScreenOn = MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)
-        val items = mutableListOf(
-            "应用列表",
-            "设置壁纸",
-            "深色遮罩：${if (maskEnabled) "开" else "关"}",
-            "文字颜色：${if (lightText) "白色" else "黑色"}",
-            "屏幕常亮：${if (keepScreenOn) "开" else "关"}",
-            "歌词/信息显示：${lyricsPositionNames[lyricsPosition]}",
-        )
-        slotNames.forEachIndexed { slot, name ->
-            items += "$name：${slotContentName(slotValues[slot], slotContentNames)}"
-        }
-        val hasNextWallpaper = listAutoWallpaperFiles().size > 1
-        if (hasNextWallpaper) {
-            items += "下一张壁纸"
-        }
-        val noSecondsItemIndex = items.size
-        items += "时钟不显示秒：${if (MeSettings.isEnabled(this, MeSettings.KEY_TSS)) "开" else "关"}"
-        val hour24ItemIndex = items.size
-        items += "时钟24小时制：${if (MeSettings.isEnabled(this, MeSettings.KEY_T24)) "开" else "关"}"
-        val lyricsItemIndex = items.size
-        items += "显示歌词：${if (MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) "开" else "关"}"
-        val playlistItemIndex = items.size
-        items += "我的歌单"
-        val returnItemIndex = items.size
-        items += "返回${FramebufferFrameRenderer.fpsText()}"
+    private val deskSlotNames = arrayOf("左上角", "右上角", "左下角", "右下角")
+    private val deskContentNames = arrayOf("不显示", "时间日期", "播放控制", "待办事项", "置顶应用")
 
-        val dialog = AlertDialog.Builder(this)
-            .setItems(items.toTypedArray()) { _, which ->
-                when {
-                    which == 0 -> openAppList()
-                    which == 1 -> chooseWallpaper()
-                    which == 2 -> {
-                        MeSettings.setEnabled(this, MeSettings.KEY_DESK_MASK, !maskEnabled)
-                        applyMask()
-                    }
-                    which == 3 -> {
-                        MeSettings.setEnabled(this, MeSettings.KEY_DESK_LIGHT_TEXT, !lightText)
-                        applyTextStyle()
-                    }
-                    which == 4 -> {
-                        val enabled = !keepScreenOn
-                        MeSettings.setEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON, enabled)
-                        applyKeepScreenOnState(enabled)
-                    }
-                    which == 5 -> showLyricsPositionDialog(lyricsPositionNames, lyricsPosition)
-                    which in 6..9 -> showSlotContentDialog(which - 6, slotNames[which - 6], slotContentNames)
-                    hasNextWallpaper && which == 10 -> advanceAutoWallpaper()
-                    which == noSecondsItemIndex -> {
-                        MeSettings.setEnabled(
-                            this,
-                            MeSettings.KEY_TSS,
-                            !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
-                        )
-                        configureClockFormat()
-                    }
-                    which == hour24ItemIndex -> {
-                        MeSettings.setEnabled(
-                            this,
-                            MeSettings.KEY_T24,
-                            !MeSettings.isEnabled(this, MeSettings.KEY_T24)
-                        )
-                        configureClockFormat()
-                    }
-                    which == lyricsItemIndex -> {
-                        val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
-                        MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, enabled)
-                        lyricsEnabled = enabled
-                        MeService.me?.syncLyricsSetting()
-                        ensureLyricsRefresh(MeService.me?.getPlaybackPosition())
-                    }
-                    which == playlistItemIndex -> startActivity(Intent(this, WebActivity::class.java).apply {
-                        putExtra(WebActivity.EXTRA_URL, "http://127.0.0.1:8080/playlist.html")
-                    })
-                    which == returnItemIndex -> returnToMain()
-                }
-            }
-            .create()
-        dialog.setCanceledOnTouchOutside(true)
-        showImmersiveDialog(dialog)
+    private fun showDeskMenu() {
+        setTopControlsVisible(false)
+        val nav = "快捷入口"
+        val wallpaper = "壁纸与显示"
+        val clock = "时间与歌词"
+        val widgets = "组件位置"
+        fun toggle(group: String, label: String, key: String, default: Boolean = false) = MaterialMenuEntry(
+            0, group, label, checked = MeSettings.isEnabled(this, key, default), settingKey = key)
+        val entries = mutableListOf(
+            MaterialMenuEntry(2, nav, "应用列表"),
+            MaterialMenuEntry(3, nav, "我的歌单"), MaterialMenuEntry(4, wallpaper, "设置壁纸"),
+        )
+        if (listAutoWallpaperFiles().size > 1) entries += MaterialMenuEntry(5, wallpaper, "下一张壁纸")
+        entries += listOf(toggle(wallpaper, "深色遮罩", MeSettings.KEY_DESK_MASK),
+            toggle(wallpaper, "屏幕常亮", MeSettings.KEY_DESK_KEEP_SCREEN_ON),
+            toggle(clock, "不显示秒", MeSettings.KEY_TSS, true),
+            toggle(clock, "24 小时制", MeSettings.KEY_T24, true),
+            toggle(clock, "显示歌词", MeSettings.KEY_LYRICS),
+            MaterialMenuEntry(6, clock, "歌词 / 信息位置", if (loadLyricsPosition() == LYRICS_NONE) "不显示" else "自动避让顶部组件"))
+        deskSlotNames.forEachIndexed { slot, label ->
+            entries += MaterialMenuEntry(20 + slot, widgets, label, slotContentName(slotValues[slot], deskContentNames))
+        }
+        MaterialMenuActivity.open(this, "大屏时钟菜单", entries, light = !useLightWallpaperText)
     }
 
-    private fun showLyricsPositionDialog(positionNames: Array<String>, position: Int) {
-        val dialog = AlertDialog.Builder(this)
+    private fun showLyricsPositionDialog() {
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("歌词/信息显示")
-            .setSingleChoiceItems(positionNames, position) { choiceDialog, selected ->
-                MeSettings.setInt(this, MeSettings.KEY_DESK_LYRICS_POSITION, selected)
+            .setSingleChoiceItems(arrayOf("自动避让顶部组件", "不显示"),
+                if (loadLyricsPosition() == LYRICS_NONE) 1 else 0) { choiceDialog, selected ->
+                MeSettings.setInt(this, MeSettings.KEY_DESK_LYRICS_POSITION, if (selected == 1) LYRICS_NONE else LYRICS_ADAPTIVE)
                 applyConfiguredLayout()
                 choiceDialog.dismiss()
             }
@@ -682,7 +602,7 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun showSlotContentDialog(slot: Int, slotName: String, contentNames: Array<String>) {
-        val dialog = AlertDialog.Builder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(slotName)
             .setSingleChoiceItems(contentNames, slotContentChoice(slotValues[slot])) { choiceDialog, content ->
                 setSlotContent(slot, slotContentValue(content))
@@ -693,8 +613,8 @@ class DeskActivity : AppCompatActivity() {
         showImmersiveDialog(dialog)
     }
 
-    private fun returnToMain() {
-        if (!returnPackage.isNullOrBlank()) {
+    private fun returnToMain(toConsole: Boolean = false) {
+        if (!toConsole && !returnPackage.isNullOrBlank()) {
             if (!HomeLauncherActivity.revealPreviousTask(this, returnPackage) &&
                 !HomeLauncherActivity.returnToPreviousApp(this, returnPackage)) moveTaskToBack(true)
             return
@@ -716,6 +636,7 @@ class DeskActivity : AppCompatActivity() {
         }
         slotValues[slot] = content
         saveSlotSettings()
+        sizePanels()
         applyConfiguredLayout()
         refreshPinnedApps()
     }
@@ -757,9 +678,9 @@ class DeskActivity : AppCompatActivity() {
 
         slotValues.forEachIndexed { slot, content ->
             when (content) {
-                CONTENT_TIME -> addPanelToSlot(timePanel, slot, false, true)
-                CONTENT_PLAYER -> addPanelToSlot(playerPanel, slot, true)
-                CONTENT_TODO -> addPanelToSlot(todoView, slot, false)
+                CONTENT_TIME -> addPanelToSlot(timePanel, slot, true)
+                CONTENT_PLAYER -> addPlayerToSlot(slot)
+                CONTENT_TODO -> addPanelToSlot(todoView, slot)
                 CONTENT_PINNED_APPS -> addPinnedAppsToSlot(slot)
             }
         }
@@ -903,7 +824,7 @@ class DeskActivity : AppCompatActivity() {
 
     private fun applyPinnedAppsTextStyle() {
         if (!::pinnedAppsRow.isInitialized) return
-        val light = MeSettings.isEnabled(this, MeSettings.KEY_DESK_LIGHT_TEXT, true)
+        val light = useLightWallpaperText || framebufferStreaming
         val color = if (light) Color.WHITE else Color.BLACK
         for (index in 0 until pinnedAppsRow.childCount) {
             val child = pinnedAppsRow.getChildAt(index)
@@ -919,16 +840,20 @@ class DeskActivity : AppCompatActivity() {
         }
     }
 
-    private fun addPanelToSlot(panel: View, slot: Int, player: Boolean, alignTime: Boolean = false) {
-        val width = (resources.displayMetrics.widthPixels * 0.4f).toInt()
-        val heightFraction = if (player) 0.24f else 0.30f
-        val height = (resources.displayMetrics.heightPixels * heightFraction).toInt()
+    private fun addPanelToSlot(panel: View, slot: Int, alignTime: Boolean = false) {
+        val width = ((grid.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) -
+            grid.paddingLeft - grid.paddingRight).coerceAtLeast(2) / 2
+        val height = if (alignTime) {
+            val usableHeight = (screenShape.geometry.height - grid.paddingTop - grid.paddingBottom)
+                .takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            minOf(dp(184), (usableHeight * .40f).toInt()).coerceAtLeast(1)
+        } else minOf(dp(160), (resources.displayMetrics.heightPixels * .30f).toInt())
         val horizontalGravity = if (slot % 2 == 0) Gravity.START else Gravity.END
         val gravity = panelGravity(slot)
         if (alignTime) {
             timePanel.gravity = horizontalGravity or Gravity.BOTTOM
             timeView.gravity = horizontalGravity or Gravity.BOTTOM
-            dateView.gravity = horizontalGravity or Gravity.TOP
+            dateView.gravity = horizontalGravity or (if (slot >= 2) Gravity.BOTTOM else Gravity.TOP)
         } else if (panel === todoView) {
             todoView.gravity = horizontalGravity or (if (slot < 2) Gravity.TOP else Gravity.BOTTOM)
         }
@@ -941,10 +866,8 @@ class DeskActivity : AppCompatActivity() {
         return horizontalGravity or (if (slot < 2) Gravity.TOP else Gravity.BOTTOM)
     }
 
-    private fun loadLyricsPosition(): Int {
-        return MeSettings.getInt(this, MeSettings.KEY_DESK_LYRICS_POSITION, LYRICS_TOP)
-            .coerceIn(LYRICS_TOP, LYRICS_NONE)
-    }
+    private fun loadLyricsPosition(): Int =
+        MeSettings.getInt(this, MeSettings.KEY_DESK_LYRICS_POSITION, LYRICS_ADAPTIVE)
 
     private fun applyLyricsLayout() {
         val position = loadLyricsPosition()
@@ -952,45 +875,26 @@ class DeskActivity : AppCompatActivity() {
             lyricsView.visibility = View.GONE
             return
         }
-
-        // 这首歌有歌词（或有天气预警信息）就常驻占位，里面有没有字按刷新逻辑来
-        val wanted = lyricsBarWanted()
-        val height = if (wanted) {
-            (resources.displayMetrics.heightPixels * 0.1875f).toInt()
-        } else {
-            0
+        val upperSlotOccupied = slotValues[0] != CONTENT_NONE || slotValues[1] != CONTENT_NONE
+        val shape = screenShape.geometry
+        val lineHeight = lyricsView.lineHeight * lyricsView.maxLines + lyricsView.paddingTop + lyricsView.paddingBottom
+        val preferredTop = if (upperSlotOccupied) (shape.height - lineHeight) / 2 else dp(12)
+        val desiredWidth = minOf((shape.rx * 1.2f).toInt(), dp(220))
+        val top = shape.safeTop(preferredTop, lineHeight, desiredWidth, dp(6))
+        val inset = if (shape.curved) maxOf(dp(8), screenShape.horizontalBandInset(top, lineHeight, dp(6))) else dp(24)
+        val params = FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+            topMargin = top
+            leftMargin = inset
+            rightMargin = inset
         }
-        lyricsView.visibility = if (wanted) View.VISIBLE else View.GONE
-        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, height)
-        val index = if (position == LYRICS_TOP) 0 else grid.childCount
-        grid.addView(lyricsView, index, params)
+        if (lyricsView.parent != lyricsHost) lyricsHost.addView(lyricsView, params) else lyricsView.layoutParams = params
+        updateLyricsLayout()
     }
 
     private fun updateLyricsLayout() {
-        if (!::grid.isInitialized || !::lyricsView.isInitialized) return
-        val wanted = lyricsBarWanted()
-        val parent = lyricsView.parent
-        if (parent == null) {
-            if (loadLyricsPosition() != LYRICS_NONE && wanted) {
-                applyConfiguredLayout()
-            }
-            return
-        }
-        if (loadLyricsPosition() == LYRICS_NONE) {
-            lyricsView.visibility = View.GONE
-            return
-        }
-        lyricsView.visibility = if (wanted) View.VISIBLE else View.GONE
-        val params = lyricsView.layoutParams as? LinearLayout.LayoutParams ?: return
-        val desiredHeight = if (wanted) {
-            (resources.displayMetrics.heightPixels * 0.1875f).toInt()
-        } else {
-            0
-        }
-        if (params.height != desiredHeight) {
-            params.height = desiredHeight
-            lyricsView.layoutParams = params
-        }
+        if (!::lyricsHost.isInitialized || !::lyricsView.isInitialized) return
+        lyricsView.visibility = if (loadLyricsPosition() != LYRICS_NONE && lyricsBarWanted() &&
+            lyricsView.text.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun slotFrames(): List<FrameLayout> = listOf(
@@ -1004,23 +908,40 @@ class DeskActivity : AppCompatActivity() {
         (view.parent as? ViewGroup)?.removeView(view)
     }
 
+    override fun onScreenOutlineChanged() {
+        sizePanels()
+        if (alarmMode) showAlarmControls(true) else {
+            applyConfiguredLayout()
+            setTopControlsVisible(showTopControls)
+        }
+    }
+
     private fun sizePanels() {
-        val width = resources.displayMetrics.widthPixels
-        val height = resources.displayMetrics.heightPixels
-        grid.setPadding(
-            (width * 0.04f).toInt(),
-            (height * 0.0267f).toInt(),
-            (width * 0.04f).toInt(),
-            (height * 0.0267f).toInt()
-        )
+        val shape = screenShape.geometry
+        if (shape.width <= 0) return
+        val height = shape.height
+        val width = shape.width
+        var top = dp(12)
+        var bottom = (height * .09f).toInt()
+        var horizontal = (width * .04f).toInt().coerceIn(dp(12), dp(32))
+        if (shape.curved) {
+            top = shape.safeTop(top, (height * .23f).toInt(), (width * .72f).toInt(), dp(5))
+            val edge = shape.safeTop(height - bottom - dp(48), dp(48), (width * .72f).toInt(), dp(5))
+            bottom = (height - edge - dp(48)).coerceAtLeast(0)
+            horizontal = maxOf(horizontal, screenShape.horizontalBandInset(top, (height - top - bottom).coerceAtLeast(0), dp(5)))
+        }
+        val controlsEnd = screenShape.fitClockTopControls(findViewById(R.id.desk_exit), findViewById(R.id.desk_stop),
+            findViewById(R.id.desk_menu), groupStopWithMenu = true)
+        if (slotValues.take(2).any { it != CONTENT_NONE }) top = maxOf(top, controlsEnd + dp(4))
+        grid.setSafePadding(horizontal, top, horizontal, bottom)
     }
 
     fun showAlarmControls(enabled: Boolean) {
         alarmMode = enabled
         echoRowView.visibility = if (enabled) View.GONE else View.VISIBLE
         controlsView.visibility = if (enabled) View.GONE else View.VISIBLE
-        progressView.visibility = if (enabled) View.GONE else View.VISIBLE
-        progressTimesView.visibility = if (enabled) View.GONE else View.VISIBLE
+        progressView.visibility = View.GONE
+        progressTimesView.visibility = View.GONE
         alarmStopButton.visibility = if (enabled) View.VISIBLE else View.GONE
 
         removeFromParent(playerPanel)
@@ -1029,15 +950,26 @@ class DeskActivity : AppCompatActivity() {
             val height = (resources.displayMetrics.heightPixels * 0.32f).toInt()
             val configuredPlayerSlot = slotValues.indexOf(CONTENT_PLAYER)
             val alarmSlot = if (configuredPlayerSlot >= 0) configuredPlayerSlot else 3
+            playerPanel.animate().cancel()
+            playerPanel.alpha = 1f
+            playerPanel.translationY = 0f
+            playerPanel.scaleX = 1f
+            playerPanel.scaleY = 1f
             playerPanel.setPadding(0, 0, 0, 0)
-            slotFrames()[alarmSlot].addView(
+            val shape = screenShape.geometry
+            if (shape.curved) {
+                val lp = FrameLayout.LayoutParams(-2, -2)
+                shape.fitCard(lp, shape.height - dp(68), dp(52), dp(210), minOf(shape.width / 2, dp(145)), dp(8))
+                // An independent host keeps the alarm control present while the normal transport is hidden.
+                findViewById<FrameLayout>(R.id.desk_alarm_host).addView(playerPanel, lp)
+            } else slotFrames()[alarmSlot].addView(
                 playerPanel,
                 FrameLayout.LayoutParams(width, height, panelGravity(alarmSlot))
             )
         } else {
             applyConfiguredLayout()
-            if (framebufferStreaming) showFramebufferControlsForTenSeconds()
         }
+        setTopControlsVisible(false)
     }
 
     private fun handleIntent(source: Intent) {
@@ -1050,9 +982,7 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun applyDefaultKeepScreenOn() {
-        if (MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)) {
-            applyKeepScreenOnState(true)
-        }
+        if (!alarmMode) applyKeepScreenOnState(MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON))
     }
 
     private fun applyKeepScreenOnState(enabled: Boolean) {
@@ -1085,6 +1015,22 @@ class DeskActivity : AppCompatActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == MaterialMenuActivity.REQUEST) {
+            if (resultCode == Activity.RESULT_OK) when (val action = data?.getIntExtra(MaterialMenuActivity.ACTION, 0)) {
+                2 -> openAppList()
+                3 -> startActivity(Intent(this, WebActivity::class.java).apply {
+                    putExtra(WebActivity.EXTRA_URL, "http://127.0.0.1:8080/playlist.html")
+                })
+                4 -> chooseWallpaper()
+                5 -> advanceAutoWallpaper()
+                6 -> showLyricsPositionDialog()
+                in 20..23 -> {
+                    val slot = (action ?: return) - 20
+                    showSlotContentDialog(slot, deskSlotNames[slot], deskContentNames)
+                }
+            }
+            return
+        }
         if (requestCode == REQUEST_PICK_WALLPAPER && resultCode == Activity.RESULT_OK) {
             val source = data?.data ?: return
             pendingWallpaperUri = source
@@ -1293,6 +1239,7 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun loadWallpaper() {
+        wallpaperToneGeneration++
         releaseWallpaperPlayer()
         videoWallpaperFile = null
         wallpaperVideoView.visibility = View.GONE
@@ -1307,6 +1254,7 @@ class DeskActivity : AppCompatActivity() {
             wallpaperBitmap = null
             wallpaperVideoView.visibility = if (FramebufferFrameRenderer.isStreaming()) View.GONE else View.VISIBLE
             startVideoWallpaper()
+            sampleVideoWallpaperTone(custom)
             return
         }
         loadImageWallpaper(custom, auto != null)
@@ -1316,22 +1264,64 @@ class DeskActivity : AppCompatActivity() {
         val width = wallpaperView.width.coerceAtLeast(resources.displayMetrics.widthPixels)
         val height = wallpaperView.height.coerceAtLeast(resources.displayMetrics.heightPixels)
         try {
-            val bitmap = decodeSampledFileSafely(custom, width, height)
+            val customBitmap = decodeSampledFileSafely(custom, width, height)
                 ?: if (fallbackToSaved) {
                     decodeSampledFileSafely(File(filesDir, "desk.jpg"), width, height)
                 } else {
                     null
                 }
-                ?: decodeSampledResource(R.drawable.desk, width, height)
+            val bitmap = customBitmap ?: decodeSampledResource(R.drawable.desk, width, height)
             if (bitmap != null) {
                 val old = wallpaperBitmap
                 wallpaperBitmap = bitmap
                 wallpaperView.setImageBitmap(bitmap)
+                // The bundled dark artwork uses light clock text; its bright accents skew auto sampling.
+                applyWallpaperTone(customBitmap == null || DeskWallpaperTone.prefersLightText(bitmap, width, height))
                 if (old != null && old !== bitmap && !old.isRecycled) old.recycle()
             }
         } catch (e: Exception) {
+            applyWallpaperTone(true)
             Toast.makeText(this, "壁纸读取失败：${e.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun applyWallpaperTone(lightText: Boolean) {
+        if (useLightWallpaperText == lightText) return
+        useLightWallpaperText = lightText
+        applyMask()
+        applyTextStyle()
+    }
+
+    private fun sampleVideoWallpaperTone(file: File) {
+        if (sampledVideoWallpaper == file && sampledVideoTone != null) {
+            applyWallpaperTone(sampledVideoTone == true)
+            return
+        }
+        applyWallpaperTone(true)
+        val generation = wallpaperToneGeneration
+        val width = wallpaperView.width.coerceAtLeast(resources.displayMetrics.widthPixels)
+        val height = wallpaperView.height.coerceAtLeast(resources.displayMetrics.heightPixels)
+        Thread({
+            val tone = runCatching {
+                val reader = MediaMetadataRetriever()
+                try {
+                    reader.setDataSource(file.absolutePath)
+                    val frame = reader.getFrameAtTime(-1L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    frame?.let {
+                        try { DeskWallpaperTone.prefersLightText(it, width, height) }
+                        finally { it.recycle() }
+                    } ?: true
+                } finally {
+                    reader.release()
+                }
+            }.getOrDefault(true)
+            handler.post {
+                if (generation != wallpaperToneGeneration || videoWallpaperFile != file || isFinishing) return@post
+                sampledVideoWallpaper = file
+                sampledVideoTone = tone
+                applyWallpaperTone(tone)
+            }
+        }, "desk-wallpaper-tone").start()
     }
 
     private fun startVideoWallpaper() {
@@ -1411,8 +1401,14 @@ class DeskActivity : AppCompatActivity() {
     }
 
     internal fun setFramebufferStreaming(active: Boolean) {
+        val changed = framebufferStreaming != active
         framebufferStreaming = active
-        handler.removeCallbacks(hideFramebufferControlsRunnable)
+        if (changed) {
+            applyMask()
+            applyTextStyle()
+        }
+        handler.removeCallbacks(hideTransportRunnable)
+        findViewById<View>(R.id.desk_readability_gradient)?.visibility = if (active) View.GONE else View.VISIBLE
         if (active) {
             releaseWallpaperPlayer()
             wallpaperVideoView.visibility = View.GONE
@@ -1421,11 +1417,11 @@ class DeskActivity : AppCompatActivity() {
             if (alarmMode) {
                 overlayContainer.visibility = View.VISIBLE
             } else {
-                showFramebufferControlsForTenSeconds()
+                setTopControlsVisible(true)
             }
         } else {
             hideFramebufferVideoView()
-            overlayContainer.visibility = View.VISIBLE
+            setTopControlsVisible(showTopControls)
             startVideoWallpaper()
         }
     }
@@ -1473,11 +1469,50 @@ class DeskActivity : AppCompatActivity() {
         framebufferVideoContainer.visibility = View.GONE
     }
 
-    private fun showFramebufferControlsForTenSeconds() {
-        if (!framebufferStreaming) return
-        overlayContainer.visibility = View.VISIBLE
-        handler.removeCallbacks(hideFramebufferControlsRunnable)
-        handler.postDelayed(hideFramebufferControlsRunnable, 10_000L)
+    private fun setTopControlsVisible(visible: Boolean) {
+        if (!::transport.isInitialized) return
+        showTopControls = visible && !alarmMode
+        overlayContainer.visibility = if (!framebufferStreaming || showTopControls || alarmMode) View.VISIBLE else View.GONE
+        transport.visibility = if (showTopControls) View.VISIBLE else View.GONE
+        scheduleTransportHide()
+    }
+
+    private fun addPlayerToSlot(slot: Int) {
+        val shape = screenShape.geometry
+        // The control row uses weighted cells, so even a very narrow curved slot keeps all three buttons.
+        val compact = shape.height in 1 until dp(330) || shape.width in 1 until dp(420)
+        val available = (shape.width - grid.paddingLeft - grid.paddingRight).takeIf { it > 0 }
+            ?: resources.displayMetrics.widthPixels
+        val width = minOf(available / 2, dp(174)).coerceAtLeast(1)
+        val controls = controlsView as LinearLayout
+        val controlHeight = dp(if (compact) 34 else 52)
+        for (index in 0 until controls.childCount) {
+            val button = controls.getChildAt(index)
+            val height = if (button === playButton) controlHeight else dp(if (compact) 30 else 42)
+            button.layoutParams = LinearLayout.LayoutParams(0, height, if (button === playButton) 1.2f else 1f)
+        }
+        controls.layoutParams = (controls.layoutParams as LinearLayout.LayoutParams).apply {
+            height = controlHeight
+            topMargin = dp(if (compact) 4 else 8)
+        }
+        echoRowView.layoutParams = echoRowView.layoutParams.apply { height = dp(if (compact) 19 else 26) }
+        // End the visible track near the outside edges of the previous/next glyphs.
+        val sideCellWidth = width / 3.2f
+        val trackInset = (sideCellWidth * .24f).toInt()
+        progressView.setPadding(trackInset, 0, trackInset, 0)
+        progressView.layoutParams = (progressView.layoutParams as LinearLayout.LayoutParams).apply {
+            height = dp(if (compact) 14 else 22)
+            topMargin = dp(if (compact) 2 else 4)
+        }
+        progressTimesView.setPadding(trackInset, 0, trackInset, 0)
+        playerPanel.setPadding(0, 0, 0, 0)
+        playerPanel.isClickable = false
+        slotFrames()[slot].addView(playerPanel, FrameLayout.LayoutParams(width, -2, panelGravity(slot)))
+    }
+
+    private fun scheduleTransportHide() {
+        handler.removeCallbacks(hideTransportRunnable)
+        if (showTopControls && !isUserSeeking) handler.postDelayed(hideTransportRunnable, 10_000L)
     }
 
     internal fun hideFramebufferFrame() {
@@ -1530,6 +1565,18 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun applyMask() {
+        val useDarkScrim = useLightWallpaperText || framebufferStreaming
+        val protectedEdge = 0x55141619
+        val root = findViewById<View>(R.id.desk_root)
+        val gradient = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(protectedEdge, Color.TRANSPARENT, protectedEdge))
+        findViewById<View>(R.id.desk_readability_gradient).apply {
+            @Suppress("DEPRECATION")
+            setBackgroundDrawable(gradient)
+            visibility = if (useDarkScrim && !framebufferStreaming) View.VISIBLE else View.GONE
+        }
+        root.setBackgroundColor(0xFF141619.toInt())
+        maskView.setBackgroundColor(0x40141619)
         maskView.visibility = if (MeSettings.isEnabled(this, MeSettings.KEY_DESK_MASK)) {
             View.VISIBLE
         } else {
@@ -1538,60 +1585,32 @@ class DeskActivity : AppCompatActivity() {
     }
 
     private fun applyTextStyle() {
-        val light = MeSettings.isEnabled(this, MeSettings.KEY_DESK_LIGHT_TEXT, true)
+        val light = useLightWallpaperText || framebufferStreaming
         val color = if (light) Color.WHITE else Color.BLACK
-        val shadow = Color.argb(210, 0, 0, 0)
-        listOf(
-            timeView,
-            dateView,
-            lyricsView,
-            todoView,
-            echoView,
-            volumePercentView,
-            positionView,
-            durationView
-        ).forEach {
-            it.setTextColor(color)
-            if (light) {
-                it.setShadowLayer(4f, 1f, 1f, shadow)
-            } else {
-                it.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-            }
+        listOf(timeView, dateView, lyricsView, todoView).forEach { it.setTextColor(color) }
+        todoView.setShadowLayer(if (light) dp(3).toFloat() else 0f, 0f, dp(1).toFloat(), 0xE0000000.toInt())
+        val bright = 0xFFF4F4F4.toInt()
+        val dark = 0xFF181818.toInt()
+        val onSurface = if (light) bright else dark
+        val buttonInk = if (light) dark else bright
+        // Inline controls sit directly on the wallpaper; only the alarm keeps its own button surface.
+        ViewCompat.setBackground(playerPanel, null)
+        echoView.setShadowLayer(if (light) dp(2).toFloat() else 0f, 0f, dp(1).toFloat(), 0xB0000000.toInt())
+        listOf(echoView, positionView, durationView).forEach { it.setTextColor(onSurface) }
+        listOf(prevButton, nextButton).forEach {
+            it.styleIcon(Color.TRANSPARENT, onSurface)
+            it.enlargeTransportGlyph(4)
         }
-        volumeIconView.drawable?.mutate()?.let { icon ->
-            DrawableCompat.setTint(icon, color)
-            volumeIconView.setImageDrawable(icon)
+        playButton.styleIcon(onSurface, buttonInk)
+        playButton.enlargeTransportGlyph(7)
+        listOf(R.id.desk_exit, R.id.desk_stop, R.id.desk_menu).forEach { id ->
+            findViewById<ImageView>(id).styleIcon(onSurface, buttonInk, 4)
         }
-        listOf(
-            R.id.desk_prev to prevButton,
-            R.id.desk_play to playButton,
-            R.id.desk_next to nextButton,
-            R.id.desk_stop to stopButton
-        ).forEach { (id, button) ->
-            val base = baseIconDrawables.getOrPut(id) {
-                button.drawable.constantState?.newDrawable()?.mutate() ?: button.drawable.mutate()
-            }
-            val foreground = base.constantState?.newDrawable()?.mutate() ?: base.mutate()
-            DrawableCompat.setTint(foreground, color)
-            if (light) {
-                val shadowDrawable = base.constantState?.newDrawable()?.mutate() ?: base.mutate()
-                DrawableCompat.setTint(shadowDrawable, shadow)
-                val layers = LayerDrawable(arrayOf(shadowDrawable, foreground))
-                val offset = (resources.displayMetrics.density * 2f).toInt().coerceAtLeast(1)
-                layers.setLayerInset(0, offset, offset, 0, 0)
-                button.setImageDrawable(layers)
-            } else {
-                button.setImageDrawable(foreground)
-            }
+        (progressView as WaveSeekBar).apply {
+            activeColor = onSurface
+            trackColor = androidx.core.graphics.ColorUtils.setAlphaComponent(onSurface, 128)
         }
-        applyProgressFillColor(color)
         applyPinnedAppsTextStyle()
-        alarmStopButton.setTextColor(color)
-        if (light) {
-            alarmStopButton.setShadowLayer(4f, 1f, 1f, shadow)
-        } else {
-            alarmStopButton.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT)
-        }
     }
 
     fun updatePlaybackButton(showPause: Boolean) {
@@ -1608,59 +1627,10 @@ class DeskActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyProgressFillColor(color: Int) {
-        listOf(progressView, volumeProgressView).forEach { seekBar ->
-            val drawable = (seekBar.progressDrawable?.mutate() as? LayerDrawable) ?: return@forEach
-            drawable.findDrawableByLayerId(android.R.id.progress)?.let { progressLayer ->
-                DrawableCompat.setTint(progressLayer, color)
-            }
-            seekBar.progressDrawable = drawable
-        }
-    }
-
     private fun configureClockFormat() {
-        val showSeconds = !MeSettings.isEnabled(this, MeSettings.KEY_TSS)
-        val hour = if (MeSettings.isEnabled(this, MeSettings.KEY_T24)) "H:mm" else "h:mm"
+        val showSeconds = !MeSettings.isEnabled(this, MeSettings.KEY_TSS, true)
+        val hour = if (MeSettings.isEnabled(this, MeSettings.KEY_T24, true)) "HH:mm" else "h:mm"
         timeFormat = SimpleDateFormat(if (showSeconds) "$hour:ss" else hour, Locale.CHINA)
-    }
-
-    private fun updateVolumeControl() {
-        if (!::volumeControlView.isInitialized || volumeControlView.visibility != View.VISIBLE) return
-        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        if (max <= 0) return
-        val percent = (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) * 100f / max)
-            .roundToInt()
-            .coerceIn(0, 100)
-        if (!isUserAdjustingVolume && volumeProgressView.progress != percent) {
-            volumeProgressView.progress = percent
-        }
-        setTextIfChanged(volumePercentView, "$percent%")
-    }
-
-    private fun setMediaVolumePercent(percent: Int) {
-        val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
-        val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-        if (max <= 0) return
-        val volume = (max * percent.coerceIn(0, 100) / 100f).roundToInt()
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
-    }
-
-    private fun forwardTouchToVolume(event: MotionEvent): Boolean {
-        val forwardedEvent = MotionEvent.obtain(event)
-        val sourceLocation = IntArray(2)
-        val targetLocation = IntArray(2)
-        volumeControlView.getLocationOnScreen(sourceLocation)
-        volumeProgressView.getLocationOnScreen(targetLocation)
-        forwardedEvent.offsetLocation(
-            (sourceLocation[0] - targetLocation[0]).toFloat(),
-            (sourceLocation[1] - targetLocation[1]).toFloat()
-        )
-        return try {
-            volumeProgressView.dispatchTouchEvent(forwardedEvent)
-        } finally {
-            forwardedEvent.recycle()
-        }
     }
 
     private fun lockScreenIfPermitted() {
@@ -1674,55 +1644,56 @@ class DeskActivity : AppCompatActivity() {
         }
     }
 
-    private fun forwardTouchToProgress(event: MotionEvent): Boolean {
-        if (!progressView.isEnabled || progressView.max <= 0) return false
-
-        val forwardedEvent = MotionEvent.obtain(event)
-        forwardedEvent.offsetLocation(
-            (progressTimesView.left - progressView.left).toFloat(),
-            (progressTimesView.top - progressView.top).toFloat()
-        )
-        return try {
-            progressView.dispatchTouchEvent(forwardedEvent)
-        } finally {
-            forwardedEvent.recycle()
+    private fun updateProgress(position: Int?, duration: Int, playing: Boolean) {
+        val hasDuration = !alarmMode && duration > 0
+        val showTrack = !alarmMode && (playing || hasDuration)
+        val canSeek = hasDuration && position != null
+        progressView.visibility = if (showTrack) View.VISIBLE else View.GONE
+        progressTimesView.visibility = if (hasDuration) View.VISIBLE else View.GONE
+        progressView.isEnabled = canSeek
+        if (!canSeek && isUserSeeking) {
+            isUserSeeking = false
+            scheduleTransportHide()
         }
-    }
-
-    private fun alignProgressTimesToTrack() {
-        val trackBounds = progressView.progressDrawable?.bounds ?: return
-        val trackStart = progressView.left + progressView.paddingLeft + trackBounds.left
-        val trackEnd = progressView.left + progressView.paddingLeft + trackBounds.right
-        progressTimesView.setPadding(
-            (trackStart - progressTimesView.left).coerceAtLeast(0),
-            progressTimesView.paddingTop,
-            (progressTimesView.right - trackEnd).coerceAtLeast(0),
-            progressTimesView.paddingBottom
-        )
-    }
-
-    private fun updateProgress(position: Int?, duration: Int) {
-        if (position == null || duration <= 0) {
+        if (!hasDuration) {
             if (progressView.max != 0) progressView.max = 0
             if (progressView.progress != 0) progressView.progress = 0
-            if (progressView.isEnabled) progressView.isEnabled = false
-            val emptyTime = formatMusicTime(0)
-            setTextIfChanged(positionView, emptyTime)
-            setTextIfChanged(durationView, emptyTime)
             return
         }
-        if (!progressView.isEnabled) progressView.isEnabled = true
         if (progressView.max != duration) progressView.max = duration
-        if (!isUserSeeking) {
+        if (!isUserSeeking && position != null) {
             val progress = position.coerceIn(0, duration)
-            if (progressView.progress != progress) progressView.progress = progress
-            setTextIfChanged(positionView, formatMusicTime(position))
+            if (progressView.progress != progress) {
+                progressView.progress = progress
+                progressView.invalidate()
+            }
+            setTextIfChanged(positionView, formatMusicTime(progress))
         }
         setTextIfChanged(durationView, formatMusicTime(duration))
     }
 
+    private fun alignDateToTime() {
+        val timeLine = timeView.layout ?: return
+        val dateLine = dateView.layout ?: return
+        if (timeLine.lineCount == 0 || dateLine.lineCount == 0) return
+        val time = timeView.text.toString()
+        timeView.paint.getTextBounds(time, 0, time.length, clockInkBounds)
+        val timeStart = timeView.left + timeView.compoundPaddingLeft + timeLine.getLineLeft(0) + clockInkBounds.left
+        val timeWidth = clockInkBounds.width()
+        val date = dateView.text.toString()
+        dateView.paint.getTextBounds(date, 0, date.length, clockInkBounds)
+        val dateStart = dateView.left + dateView.compoundPaddingLeft + dateLine.getLineLeft(0) + clockInkBounds.left
+        // Use the actual glyph edges: the clock font has different side bearings from the date font.
+        val maxStart = (timePanel.width - maxOf(timeWidth, clockInkBounds.width())).coerceAtLeast(0)
+        val sharedStart = timeStart.coerceIn(0f, maxStart.toFloat())
+        timeView.translationX = sharedStart - timeStart
+        dateView.translationX = sharedStart - dateStart
+    }
+
     private fun setTextIfChanged(view: TextView, text: String) {
-        if (view.text.toString() != text) view.text = text
+        if (view.text.toString() == text) return
+        view.text = text
+        if (view === timeView || view === dateView) timePanel.post { alignDateToTime() }
     }
 
     private fun formatMusicTime(millis: Int): String {
@@ -1887,6 +1858,10 @@ class DeskActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
+        if (showTopControls) {
+            setTopControlsVisible(false)
+            return
+        }
         if (!returnPackage.isNullOrBlank()) {
             if (!HomeLauncherActivity.revealPreviousTask(this, returnPackage) &&
                 !HomeLauncherActivity.returnToPreviousApp(this, returnPackage)) moveTaskToBack(true)
@@ -1903,6 +1878,7 @@ class DeskActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         isActivityStarted = false
+        wallpaperToneGeneration++
         releaseWallpaperPlayer()
         XiaozhiCaption.removeListener(xiaozhiCaptionListener)
         window.decorView.removeCallbacks(fullscreenRestoreRunnable)
@@ -1910,7 +1886,7 @@ class DeskActivity : AppCompatActivity() {
         handler.removeCallbacks(refreshRunnable)
         handler.removeCallbacks(nonLyricsRefreshRunnable)
         handler.removeCallbacks(hourlyUpdateRunnable)
-        handler.removeCallbacks(hideFramebufferControlsRunnable)
+        handler.removeCallbacks(hideTransportRunnable)
         hideFramebufferFrame()
         wallpaperBitmap?.let { if (!it.isRecycled) it.recycle() }
         wallpaperBitmap = null

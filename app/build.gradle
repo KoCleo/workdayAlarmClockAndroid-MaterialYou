@@ -10,6 +10,7 @@ android {
     defaultConfig {
         applicationId "com.zyyme.workdayalarmclock"
         minSdk 14
+        multiDexEnabled true
         targetSdk 32
         versionCode 164
         versionName "55.0"
@@ -61,7 +62,7 @@ android {
         x86 {
             dimension "version"
             ndk {
-                abiFilters "x86"
+                abiFilters "x86", "x86_64"
             }
         }
         arm7 {
@@ -95,7 +96,7 @@ afterEvaluate {
                     // 复制到指定的目标文件夹
                     into targetOutputDir
                 }
-                delete variant.outputs*.outputFile
+                // Keep AGP’s original APK so its incremental packager can update it next time.
             }
         }
     }
@@ -105,7 +106,9 @@ dependencies {
 
     implementation 'androidx.core:core-ktx:1.7.0'
     implementation 'androidx.appcompat:appcompat:1.3.0'
-    implementation 'com.google.android.material:material:1.4.0'
+    implementation 'com.google.android.material:material:1.7.0'
+    implementation 'androidx.multidex:multidex:2.0.1'
+    implementation 'androidx.transition:transition:1.2.0'
     implementation 'androidx.constraintlayout:constraintlayout:2.0.4'
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.1.3'

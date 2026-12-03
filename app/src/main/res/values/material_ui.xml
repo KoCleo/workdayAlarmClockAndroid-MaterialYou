@@ -1,0 +1,76 @@
+﻿<resources xmlns:tools="http://schemas.android.com/tools">
+    <dimen name="clock_corner_button_inset">20dp</dimen>
+    <dimen name="console_shell_height">36dp</dimen>
+    <string name="clock_stop_playback">停止播放</string>
+    <string name="clock_idle_title">工作咩</string>
+    <color name="small_clock_button">#7EDB7B</color>
+    <color name="small_clock_song_title">#C4E69E</color>
+    <color name="small_clock_button_ink">#162014</color>
+    <color name="small_clock_player_surface">#F2252A22</color>
+
+    <style name="Theme.Workday.Material" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#C2E699</item>
+        <item name="colorOnPrimary">#243611</item>
+        <item name="colorPrimaryContainer">#3A5224</item>
+        <item name="colorOnPrimaryContainer">#DEF8C5</item>
+        <item name="colorSecondary">#BFCBAD</item>
+        <item name="colorOnSecondary">#293421</item>
+        <item name="colorSecondaryContainer">#384333</item>
+        <item name="colorOnSecondaryContainer">#DCE8D2</item>
+        <item name="colorTertiary">#A1D1CD</item>
+        <item name="colorOnTertiary">#053735</item>
+        <item name="colorTertiaryContainer">#234D4A</item>
+        <item name="colorOnTertiaryContainer">#BCECE8</item>
+        <item name="colorSurface">#171A13</item>
+        <item name="colorOnSurface">#F0F1E9</item>
+        <item name="colorSurfaceVariant">#41493A</item>
+        <item name="colorOnSurfaceVariant">#C3CAB8</item>
+        <item name="colorOutline">#939B89</item>
+        <item name="android:colorBackground">?attr/colorSurface</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Workday.CompactAlert</item>
+        <item name="android:statusBarColor" tools:targetApi="l">?attr/colorSurface</item>
+        <item name="android:navigationBarColor" tools:targetApi="l">?attr/colorSurface</item>
+    </style>
+
+    <style name="Theme.Workday.Material.Light" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">#415E28</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="colorPrimaryContainer">#D6EDBC</item>
+        <item name="colorOnPrimaryContainer">#162808</item>
+        <item name="colorSecondary">#535F48</item>
+        <item name="colorOnSecondary">#FFFFFF</item>
+        <item name="colorSecondaryContainer">#D8E5CB</item>
+        <item name="colorOnSecondaryContainer">#151F10</item>
+        <item name="colorTertiary">#386663</item>
+        <item name="colorOnTertiary">#FFFFFF</item>
+        <item name="colorTertiaryContainer">#BCECE8</item>
+        <item name="colorOnTertiaryContainer">#00201E</item>
+        <item name="colorSurface">#F8FAF2</item>
+        <item name="colorOnSurface">#191D16</item>
+        <item name="colorSurfaceVariant">#E0E7D6</item>
+        <item name="colorOnSurfaceVariant">#42493B</item>
+        <item name="colorOutline">#72796B</item>
+        <item name="android:colorBackground">?attr/colorSurface</item>
+        <item name="android:windowBackground">?attr/colorSurface</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Workday.CompactAlert</item>
+    </style>
+
+    <style name="TextAppearance.Workday.CompactTitle" parent="TextAppearance.Material3.TitleSmall" />
+
+    <style name="ThemeOverlay.Workday.CompactAlert" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="materialAlertDialogTitleTextStyle">@style/MaterialAlertDialog.Workday.CompactTitle</item>
+    </style>
+
+    <style name="MaterialAlertDialog.Workday.CompactTitle" parent="MaterialAlertDialog.Material3.Title.Text">
+        <item name="android:textAppearance">@style/TextAppearance.Workday.CompactTitle</item>
+    </style>
+
+    <style name="Widget.Workday.ConsoleAction" parent="">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:scaleType">centerInside</item>
+        <item name="android:padding">12dp</item>
+    </style>
+</resources>
+

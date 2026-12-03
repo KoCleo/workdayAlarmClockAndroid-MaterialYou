@@ -43,6 +43,7 @@
     </queries>
 
     <application
+        android:name="androidx.multidex.MultiDexApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -75,6 +76,7 @@
 
         <activity
             android:name=".ClockActivity"
+            android:theme="@style/Theme.Workday.Material"
             android:launchMode="singleTask"
             android:exported="true"
             android:label="工作咩时钟"
@@ -87,6 +89,8 @@
 
         <activity
             android:name=".DeskActivity"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@style/Theme.Workday.Material"
             android:exported="true"
             android:label="大屏咩时钟"
             android:launchMode="singleTask"
@@ -109,6 +113,7 @@
 
         <activity
             android:name=".applist.AppListActivity"
+            android:theme="@style/Theme.Workday.Material"
             android:exported="true"
             android:label="咩应用列表"
             android:windowSoftInputMode="stateAlwaysHidden">
@@ -117,6 +122,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+
+        <activity android:name=".MaterialMenuActivity" android:exported="false"
+            android:theme="@style/Theme.Workday.Material" />
 
         <activity
             android:name=".WebActivity"
@@ -185,6 +193,7 @@
 
         <activity
             android:name=".MainActivity"
+            android:theme="@style/Theme.Workday.Material"
             android:launchMode="singleTask"
             android:exported="true">
             <intent-filter>

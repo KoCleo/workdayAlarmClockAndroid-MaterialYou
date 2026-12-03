@@ -7,6 +7,7 @@
     android:orientation="vertical">
 
     <LinearLayout
+        android:id="@+id/web_toolbar"
         android:layout_width="match_parent"
         android:layout_height="40dp"
         android:background="#FF000000"
@@ -33,7 +34,7 @@
             android:singleLine="true"
             android:text="http://127.0.0.1:8080"
             android:textColor="@android:color/white"
-            android:textSize="16sp" />
+            android:textAppearance="@style/TextAppearance.Workday.CompactTitle" />
 
         <EditText
             android:id="@+id/et_web_address"

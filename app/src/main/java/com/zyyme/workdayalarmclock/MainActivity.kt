@@ -1,7 +1,11 @@
 package com.zyyme.workdayalarmclock
 
 import android.Manifest
-import android.app.AlertDialog
+import androidx.appcompat.app.AlertDialog
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.color.DynamicColors
+import com.google.android.material.R.attr
+import com.google.android.material.textfield.TextInputLayout
 import android.app.admin.DevicePolicyManager
 import android.app.role.RoleManager
 import android.content.ComponentName
@@ -14,8 +18,10 @@ import android.provider.Settings
 import android.support.v4.media.session.MediaSessionCompat
 import android.text.InputType
 import android.util.Log
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.view.KeyEvent
-import android.view.Menu
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
@@ -25,11 +31,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
-import android.widget.Switch
+import com.google.android.material.materialswitch.MaterialSwitch
 import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.PopupMenu
 import androidx.appcompat.widget.Toolbar
 import androidx.core.app.ActivityCompat
 import kotlin.system.exitProcess
@@ -46,7 +50,7 @@ import java.net.NetworkInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 
-class MainActivity : AppCompatActivity() {
+class MainActivity : ScreenShapeActivity() {
     companion object {
         var print2LogViewHandler: Handler? = null
         var me: MainActivity? = null
@@ -69,6 +73,11 @@ class MainActivity : AppCompatActivity() {
         private const val MENU_CHECK_UPDATE = 16
         private const val CONFIG_XIAOZHI = 17
         private const val CONFIG_KEY_BINDING = 18
+        private const val MENU_PLAY_PAUSE = 23
+        private const val MENU_FAST_FORWARD = 19
+        private const val MENU_STOP_PLAYBACK = 20
+        private const val MENU_PREVIOUS_TRACK = 21
+        private const val MENU_NEXT_TRACK = 22
         private const val MENU_SETTING_START = 100
         private const val REQUEST_MEDIA_SERVER_PERMISSIONS = 102
         private const val REQUEST_AMBIENT_CAMERA_PERMISSION = 103
@@ -88,12 +97,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var logView: TextView
     private lateinit var logScrollView: ScrollView
     private lateinit var playButton: ImageView
-    private var settingsPopupMenu: PopupMenu? = null
     private var openAmbientDialogAfterPermission = false
     /** 等麦克风权限的开关，授权回来后自动置为开 */
-    private var pendingXiaozhiEnableSwitch: Switch? = null
+    private var pendingXiaozhiEnableSwitch: MaterialSwitch? = null
     /** 等摄像头权限的「允许拍照」开关，授权回来后自动置为开 */
-    private var pendingXiaozhiPhotoSwitch: Switch? = null
+    private var pendingXiaozhiPhotoSwitch: MaterialSwitch? = null
     private var dpadPassthrough = false
     private var dpadCenterLongPressTriggered = false
     private val dpadCenterLongPressRunnable = Runnable {
@@ -104,7 +112,7 @@ class MainActivity : AppCompatActivity() {
         xiaozhiClickGate.reset()
         pendingCenterClickRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingCenterClickRunnable = null
-        showSettingsMenu(findViewById(R.id.iconMenu))
+        showSettingsMenu()
     }
 
     // 小智：DPAD Center 双击唤醒（长按仍是设置菜单）；菜单打开时不参与
@@ -114,7 +122,8 @@ class MainActivity : AppCompatActivity() {
 
     private val scrollLogToBottom = Runnable {
         if (isActivityVisible && ::logScrollView.isInitialized) {
-            logScrollView.fullScroll(ScrollView.FOCUS_DOWN)
+            // fullScroll() also transfers keyboard focus to the log.
+            logScrollView.scrollTo(0, logView.bottom + logScrollView.paddingBottom - logScrollView.height)
         }
     }
 
@@ -127,6 +136,7 @@ class MainActivity : AppCompatActivity() {
             MeService.logBuilder.toString()
         }
         if (logView.text.toString() != latestLog) {
+            refreshConsoleAddress()
             logView.text = latestLog
             logScrollView.removeCallbacks(scrollLogToBottom)
             logScrollView.post(scrollLogToBottom)
@@ -136,17 +146,17 @@ class MainActivity : AppCompatActivity() {
     // 时钟模式
     var useClockMode = false
 
-    private data class SettingMenuItem(val key: String, val label: String)
+    private data class SettingMenuItem(val key: String, val label: String, val detail: String? = null)
 
     private val settingsMenuItems = listOf(
-        SettingMenuItem(MeSettings.KEY_DISABLE, "开机不启动"),
-        SettingMenuItem(MeSettings.KEY_NO_SCREEN, "无屏设备模式"),
+        SettingMenuItem(MeSettings.KEY_START_ON_BOOT, "开机启动"),
+        SettingMenuItem(MeSettings.KEY_NO_SCREEN, "无屏设备模式",
+            "电源键单击触发一键，双击上一首，三击下一首；设为桌面时，HOME 键返回控制台并触发一键；不再进入时钟。"),
         SettingMenuItem(MeSettings.KEY_CLOCK, "时钟模式"),
         SettingMenuItem(MeSettings.KEY_DESK_CLOCK, "使用大屏时钟"),
-        SettingMenuItem(MeSettings.KEY_AUTO_BACK_CLOCK, "自动回到时钟"),
+        SettingMenuItem(MeSettings.KEY_AUTO_BACK_CLOCK, "自动回到时钟", "10秒无播放后进入时钟模式。"),
         SettingMenuItem(MeSettings.KEY_LANDSCAPE, "锁定横屏"),
         SettingMenuItem(MeSettings.KEY_VERTICAL, "强制竖屏布局"),
-        SettingMenuItem(MeSettings.KEY_ROUND, "强制圆屏布局"),
         SettingMenuItem(MeSettings.KEY_AP, "开机开热点(辅助)"),
     )
 
@@ -159,6 +169,9 @@ class MainActivity : AppCompatActivity() {
         AmbientBrightnessController.applyLatestTo(window)
         isActivityVisible = true
         updatePlaybackButton(MeService.me?.shouldShowPauseIcon() == true)
+        useClockMode = MeSettings.isEnabled(this, MeSettings.KEY_CLOCK) &&
+                !MeSettings.isEnabled(this, MeSettings.KEY_NO_SCREEN)
+        refreshConsoleAddress()
         show2LogView()
         // 授权「安装未知应用」后回到前台继续安装
         MeUpdater.resumePendingInstall(this)
@@ -191,6 +204,9 @@ class MainActivity : AppCompatActivity() {
         useClockMode = MeSettings.isEnabled(this, MeSettings.KEY_CLOCK) &&
                 !MeSettings.isEnabled(this, MeSettings.KEY_NO_SCREEN)
 
+        super.onCreate(savedInstanceState)
+        DynamicColors.applyToActivityIfAvailable(this)
+
         // am start -n com.zyyme.workdayalarmclock/.MainActivity -d http://...
         val amUrl = getIntent().getDataString();
         if (amUrl != null) {
@@ -208,11 +224,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 MeService.me!!.playUrl(amUrl!!, true)
             }).start()
-            return
         }
 
         // 启动服务 如果Activity不是重载的话
-        if (MeService.me == null) {
+        if (amUrl == null && MeService.me == null) {
             startService(Intent(this, MeService::class.java))
             if (useClockMode) {
                 // 初次启动，切换到时钟模式 有clock文件的也切换      亮色主题（闹钟屏幕出线白色没那么明显）
@@ -223,10 +238,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // 换一下循序，避免时钟模式设备多次渲染
-        super.onCreate(savedInstanceState)
+        // Give the console header the top of the window while preserving the navigation bar.
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
         setContentView(R.layout.activity_main)
-        setSupportActionBar(findViewById(R.id.toolbar));
         logView = findViewById(R.id.logView)
         logScrollView = findViewById(R.id.scrollView)
 
@@ -290,16 +304,23 @@ class MainActivity : AppCompatActivity() {
 //            print2LogView(e.toString())
 //        }
 
-        // Shell输入框
-        findViewById<EditText>(R.id.shellInput).setOnEditorActionListener { _, actionId, keyEvent ->
-            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEND || actionId == EditorInfo.IME_NULL ||
-                (keyEvent != null && keyEvent.action == KeyEvent.ACTION_DOWN && (keyEvent.keyCode == KeyEvent.KEYCODE_ENTER || keyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER))) {
+        findViewById<EditText>(R.id.shellInput).setOnEditorActionListener { _, actionId, event ->
+            val fromKeyboard = event?.let {
+                it.action == KeyEvent.ACTION_DOWN && (it.keyCode == KeyEvent.KEYCODE_ENTER ||
+                    it.keyCode == KeyEvent.KEYCODE_DPAD_CENTER)
+            } == true
+            if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEND || fromKeyboard) {
                 shellOnEnter()
                 true
-            } else {
-                Log.d("shellInputEditText", "actionId: $actionId keyEvent: $keyEvent")
+            } else false
+        }
+        findViewById<TextInputLayout>(R.id.shell_field).apply {
+            setEndIconOnClickListener { shellOnEnter() }
+            findViewById<View>(com.google.android.material.R.id.text_input_end_icon)?.apply {
+                val height = resources.getDimensionPixelSize(R.dimen.console_shell_height)
+                minimumHeight = height
+                layoutParams = layoutParams.apply { this.height = height }
             }
-            false
         }
 
         print2LogViewHandler = Handler(Looper.getMainLooper()) { msg ->
@@ -323,16 +344,14 @@ class MainActivity : AppCompatActivity() {
         findViewById<ImageView>(R.id.iconStop).setOnClickListener {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
         }
-        findViewById<ImageView>(R.id.iconForward).setOnClickListener {
-            MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
-        }
         val menuIcon = findViewById<ImageView>(R.id.iconMenu)
-        menuIcon.setOnClickListener {
-            showSettingsMenu(menuIcon)
-        }
-        // Build the menu after the initial layout instead of doing all setup on the first click.
-        menuIcon.post {
-            if (!isFinishing) getOrCreateSettingsMenu(menuIcon)
+        menuIcon.setOnClickListener { showSettingsMenu() }
+        val ink = colorRole(attr.colorOnSurface)
+        val focusInk = colorRole(attr.colorPrimary)
+        listOf(R.id.iconStop, R.id.iconPrev, R.id.iconPlay, R.id.iconNext, R.id.iconMenu).forEach { id ->
+            findViewById<ImageView>(id).apply {
+                styleIcon(Color.TRANSPARENT, ink, inset = 3, focusInk = focusInk)
+            }
         }
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         toolbar.setOnClickListener {
@@ -344,162 +363,255 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
             true
         }
-        toolbar.post {
-            // 稍微晚点，等等MeService
-            toolbar.subtitle = MeService.me?.getIp() + "咩咩"
+        toolbar.setBackgroundColor(tonalSurface(.06f))
+        toolbar.isFocusable = true
+        if (Build.VERSION.SDK_INT >= 26) {
+            toolbar.isKeyboardNavigationCluster = false
+            toolbar.touchscreenBlocksFocus = false
+        }
+        toolbar.contentDescription = "${getString(R.string.app_name)}，打开时钟"
+        findViewById<View>(R.id.curved_console_header).apply {
+            setBackgroundColor(tonalSurface(.06f))
+            setOnClickListener { toolbar.performClick() }
+            setOnLongClickListener { toolbar.performLongClick() }
+        }
+        toolbar.post { if (!isFinishing) refreshConsoleAddress() }
+    }
+
+    override fun onScreenOutlineChanged() {
+        val shape = screenShape.geometry
+        val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        val page = toolbar.parent as View
+        val shell = findViewById<View>(R.id.shell_field)
+        val curvedHeader = findViewById<FrameLayout>(R.id.curved_console_header)
+        val actions = findViewById<LinearLayout>(R.id.console_actions)
+        val useCurvedHeader = shape.curved
+        val actionParent = if (useCurvedHeader) curvedHeader else toolbar
+        if (actions.parent !== actionParent) {
+            (actions.parent as ViewGroup).removeView(actions)
+            if (useCurvedHeader) curvedHeader.addView(actions, FrameLayout.LayoutParams(-2, -2))
+            else toolbar.addView(actions, Toolbar.LayoutParams(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+        }
+        toolbar.visibility = if (useCurvedHeader) View.GONE else View.VISIBLE
+        curvedHeader.visibility = if (useCurvedHeader) View.VISIBLE else View.GONE
+        refreshConsoleAddress(refitCurvedHeader = false)
+        val barHeight = if (useCurvedHeader) fitCurvedConsoleHeader(curvedHeader, actions) else dp(48)
+        val top = if (useCurvedHeader) 0 else shape.safeTop(0, barHeight, minOf(shape.width - dp(12), dp(228)), dp(5))
+        val shellHeight = resources.getDimensionPixelSize(R.dimen.console_shell_height)
+        val shellBottomGap = dp(4)
+        val shellTop = shape.safeTop(shape.height - shellBottomGap - shellHeight, shellHeight,
+            minOf(dp(200), shape.width - dp(12)), dp(5))
+        val bottom = (shape.height - shellTop - shellHeight - shellBottomGap).coerceAtLeast(0)
+        page.setSafePadding(0, top, 0, bottom)
+        toolbar.layoutParams = toolbar.layoutParams.apply { height = barHeight }
+        val barInset = screenShape.horizontalBandInset(top, barHeight, if (shape.curved) dp(5) else 0)
+        toolbar.setSafePadding(barInset, 0, barInset + dp(4), 0)
+        toolbar.setContentInsetsRelative(dp(if (shape.curved) 4 else 16), dp(4))
+        toolbar.setSubtitleTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+        val shellInset = if (shape.curved) screenShape.horizontalBandInset(shellTop, shellHeight, dp(6)) else dp(12)
+        shell.layoutParams = (shell.layoutParams as LinearLayout.LayoutParams).apply {
+            leftMargin = shellInset
+            rightMargin = shellInset
+        }
+        val logTop = (top + barHeight).coerceAtMost(shellTop)
+        val logInset = maxOf(dp(12), screenShape.horizontalBandInset(logTop, shellTop - logTop, dp(6)))
+        logScrollView.setSafePadding(logInset, dp(4), logInset, dp(4))
+        val actionWidth = consoleToolbarActionWidth()
+        val inlineCount = ((consoleToolbarTextAndActionsWidth(toolbar) - consoleTitleWidth()) / actionWidth)
+            .coerceIn(1, 5)
+        if (!useCurvedHeader) {
+            fitConsoleActions(actionWidth, inlineCount)
+            refreshConsoleAddress(refitCurvedHeader = false)
         }
     }
 
-    private fun showSettingsMenu(anchor: ImageView) {
-        val popupMenu = getOrCreateSettingsMenu(anchor)
-        val enabledSettings = MeSettings.getEnabledKeys(
-            this,
-            settingsMenuItems.map { it.key }
+    private fun fitCurvedConsoleHeader(header: FrameLayout, actions: LinearLayout): Int {
+        val shape = screenShape.geometry
+        val edge = dp(5)
+        val title = findViewById<TextView>(R.id.curved_console_title)
+        val ip = findViewById<TextView>(R.id.curved_console_ip)
+        fun textHeight(view: TextView) = view.lineHeight + dp(2)
+        val titleHeight = textHeight(title)
+        val titleWidth = consoleTitleWidth()
+        val titleTop = shape.safeTop(dp(2), titleHeight, titleWidth.coerceAtMost((shape.rx * 2).toInt() - edge * 2), edge)
+        title.layoutParams = (title.layoutParams as FrameLayout.LayoutParams).apply {
+            topMargin = titleTop
+            width = shape.bandWidth(titleTop.toFloat(), (titleTop + titleHeight).toFloat(), edge).coerceAtLeast(1)
+            height = titleHeight
+        }
+        val ipHeight = textHeight(ip)
+        val buttonHeight = dp(if (shape.height < dp(330)) 34 else 38)
+        val rowStart = titleTop + titleHeight + dp(1)
+        fun minimumRowWidth(buttonWidth: Int) = minOf((shape.rx * 1.68f).toInt(), buttonWidth * 5)
+        fun safeRowTop(buttonWidth: Int) = shape.safeTop(rowStart, buttonHeight, minimumRowWidth(buttonWidth),
+            edge, minimumTop = rowStart)
+        val fullWidth = dp(40)
+        // On a tight flat arc, keep all five controls close to the title without shrinking their height.
+        val button = if (shape.mode == ScreenMode.FLAT && safeRowTop(fullWidth) - rowStart > dp(4)) dp(36) else fullWidth
+        val rowTop = safeRowTop(button)
+        val inset = screenShape.horizontalBandInset(rowTop, buttonHeight, edge)
+        val rowWidth = shape.width - inset * 2
+        val ipWidth = kotlin.math.ceil(ip.paint.measureText(ip.text.toString()).toDouble()).toInt() + dp(3)
+        val showAddress = shape.mode != ScreenMode.ROUND && rowWidth >= button * 5 + dp(5) + ipWidth
+        val count = (rowWidth / button).coerceIn(1, 5)
+        ip.visibility = if (showAddress) View.VISIBLE else View.GONE
+        val addressWidth = (rowWidth - button * count - dp(4)).coerceAtLeast(1)
+        fitConsoleActions(button, count, buttonHeight)
+        actions.layoutParams = (actions.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = Gravity.TOP or if (showAddress) Gravity.RIGHT else Gravity.CENTER_HORIZONTAL
+            topMargin = rowTop
+            rightMargin = if (showAddress) inset else 0
+        }
+        ip.layoutParams = (ip.layoutParams as FrameLayout.LayoutParams).apply {
+            gravity = Gravity.TOP or Gravity.LEFT
+            topMargin = rowTop + (buttonHeight - ipHeight) / 2
+            leftMargin = inset
+            width = addressWidth
+            height = ipHeight
+        }
+        ip.gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+        val height = rowTop + buttonHeight + dp(1)
+        header.layoutParams = header.layoutParams.apply { this.height = height }
+        return height
+    }
+
+    private fun fitConsoleActions(actionWidth: Int, inlineCount: Int, actionHeight: Int = actionWidth) {
+        listOf(R.id.iconMenu, R.id.iconPlay, R.id.iconNext, R.id.iconPrev, R.id.iconStop).forEachIndexed { index, id ->
+            findViewById<ImageView>(id).apply {
+                val glyphInset = when {
+                    id == R.id.iconMenu -> if (screenShape.geometry.mode == ScreenMode.FLAT) 7 else 10
+                    screenShape.geometry.mode == ScreenMode.FLAT -> 4
+                    else -> 8
+                }
+                enlargeTransportGlyph(glyphInset)
+                layoutParams = layoutParams.apply { width = actionWidth; height = actionHeight }
+                visibility = if (index < inlineCount) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    private fun consoleTitleWidth(): Int {
+        val title = findViewById<TextView>(R.id.curved_console_title)
+        return kotlin.math.ceil(title.paint.measureText(title.text.toString()).toDouble()).toInt() + dp(4)
+    }
+
+    private fun consoleToolbarActionWidth(): Int = dp(if (screenShape.geometry.width < dp(380)) 40 else 44)
+
+    private fun consoleToolbarTextAndActionsWidth(toolbar: Toolbar): Int =
+        screenShape.geometry.width - toolbar.paddingLeft - toolbar.paddingRight -
+            toolbar.contentInsetStart - toolbar.contentInsetEnd - toolbar.titleMarginStart - toolbar.titleMarginEnd
+
+    private fun refreshConsoleAddress(refitCurvedHeader: Boolean = true) {
+        val toolbar = findViewById<Toolbar>(R.id.toolbar) ?: return
+        val address = MeService.me?.getIp()?.takeIf { it.isNotBlank() } ?: "—"
+        val shape = screenShape.geometry
+        val headerWidth = consoleToolbarTextAndActionsWidth(toolbar)
+        val titleWidth = consoleTitleWidth()
+        val addressWidth = findViewById<TextView>(R.id.curved_console_ip)?.paint?.measureText(address) ?: 0f
+        val subtitle = address.takeIf {
+            shape.mode != ScreenMode.ROUND && headerWidth >= consoleToolbarActionWidth() * 5 +
+                maxOf(titleWidth.toFloat(), addressWidth + dp(8))
+        }
+        if (toolbar.subtitle != subtitle) toolbar.subtitle = subtitle
+        val ip = findViewById<TextView>(R.id.curved_console_ip) ?: return
+        if (ip.text.toString() != address) {
+            ip.text = address
+            if (refitCurvedHeader && findViewById<View>(R.id.curved_console_header).visibility == View.VISIBLE && screenShape.geometry.width > 0) {
+                onScreenOutlineChanged()
+            }
+        }
+    }
+
+    private fun showSettingsMenu() {
+        val enabled = MeSettings.getEnabledKeys(this, settingsMenuItems.map { it.key })
+        val (startup, display) = "启动与运行" to "时钟与显示"
+        val navigation = "快速入口"
+        val system = "系统与权限"
+        val network = "音频与网络"
+        val maintenance = "维护"
+        val rows = mutableListOf(
+            MaterialMenuEntry(OPEN_CLOCK, navigation, "打开小屏时钟模式"),
+            MaterialMenuEntry(OPEN_DESK, navigation, "打开大屏时钟模式"),
+            MaterialMenuEntry(OPEN_WEB, navigation, "打开 Web 控制台"),
+            MaterialMenuEntry(OPEN_APPLIST, navigation, "打开应用列表"),
+            MaterialMenuEntry(MENU_FAST_FORWARD, navigation, "播放快进"),
         )
-        settingsMenuItems.forEachIndexed { index, item ->
-            popupMenu.menu.findItem(MENU_SETTING_START + index)?.isChecked =
-                item.key in enabledSettings
+        val compactPlayback = "播放控制"
+        if (findViewById<View>(R.id.iconPlay).visibility != View.VISIBLE)
+            rows += MaterialMenuEntry(MENU_PLAY_PAUSE, compactPlayback, "播放或暂停")
+        if (findViewById<View>(R.id.iconPrev).visibility != View.VISIBLE)
+            rows += MaterialMenuEntry(MENU_PREVIOUS_TRACK, compactPlayback, "上一首")
+        if (findViewById<View>(R.id.iconNext).visibility != View.VISIBLE)
+            rows += MaterialMenuEntry(MENU_NEXT_TRACK, compactPlayback, "下一首")
+        if (findViewById<View>(R.id.iconStop).visibility != View.VISIBLE)
+            rows += MaterialMenuEntry(MENU_STOP_PLAYBACK, compactPlayback, "停止播放")
+        val startupKeys = setOf(MeSettings.KEY_START_ON_BOOT, MeSettings.KEY_NO_SCREEN, MeSettings.KEY_AP)
+        settingsMenuItems.withIndex().sortedBy { (_, item) ->
+            if (item.key in startupKeys) 0 else 1
+        }.forEach { (index, item) ->
+            val group = if (item.key in startupKeys) startup else display
+            rows += MaterialMenuEntry(MENU_SETTING_START + index, group, item.label,
+                detail = item.detail, checked = item.key in enabled, settingKey = item.key)
         }
-        // 只有 go 发了 HASUPDATE 才显示「立即更新」
-        popupMenu.menu.findItem(MENU_CHECK_UPDATE)?.isVisible = MeUpdater.hasUpdate
-        popupMenu.menu.findItem(TOGGLE_CAMERA_SERVER)?.isChecked =
-            MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER)
-        popupMenu.menu.findItem(TOGGLE_COMPUTER_SPEAKER)?.isChecked =
-            MeSettings.isEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER)
-        popupMenu.menu.findItem(CONFIG_CAMERA_AUTO_BRIGHTNESS)?.isChecked =
-            MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
-        popupMenu.menu.findItem(TOGGLE_HOME_LAUNCHER)?.isChecked =
-            isHomeLauncherEnabled()
-        popupMenu.menu.findItem(CONFIG_XIAOZHI)?.isChecked =
-            MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)
-        popupMenu.show()    }
+        val cameraEnabled = MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER)
+        rows += listOf(
+            MaterialMenuEntry(CONFIG_KEY_BINDING, system, "按键绑定"),
+            MaterialMenuEntry(TOGGLE_HOME_LAUNCHER, system, "作为桌面", checked = isHomeLauncherEnabled()),
+            MaterialMenuEntry(OPEN_DEVICE_ADMIN, system, "授权熄屏权限"),
+            MaterialMenuEntry(OPEN_ACCESSIBILITY_SETTINGS, system, "辅助功能设置"),
+            MaterialMenuEntry(OPEN_NOTIFICATION_FORWARD_URL, network, "通知转发设置"),
+            MaterialMenuEntry(OPEN_TODO_URL, network, "待办接口 URL"),
+            MaterialMenuEntry(TOGGLE_COMPUTER_SPEAKER, network, "作为电脑音箱",
+                detail = "开启后允许使用 loopback（GitHub）连接设备播放电脑声音。",
+                checked = MeSettings.isEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER)),
+            MaterialMenuEntry(TOGGLE_CAMERA_SERVER, network, "IP 摄像头", checked = cameraEnabled),
+            MaterialMenuEntry(EDIT_CAMERA_PASSWORD, network, "IP 摄像头密码", enabled = cameraEnabled),
+            MaterialMenuEntry(CONFIG_CAMERA_AUTO_BRIGHTNESS, network, "自动亮度",
+                detail = "使用摄像头采集环境光并自动调整亮度。"),
+            MaterialMenuEntry(CONFIG_XIAOZHI, network, "小智 AI", detail = if (MeSettings.xiaozhiEnabled) "已开启" else "已关闭"),
+        )
+        if (MeUpdater.hasUpdate) rows += MaterialMenuEntry(MENU_CHECK_UPDATE, maintenance, "立即更新")
+        rows += MaterialMenuEntry(OPEN_DEVELOPER_OPTIONS, maintenance, "开发者选项")
+        rows += MaterialMenuEntry(MENU_EXIT, maintenance, "退出${getString(R.string.app_name)}")
+        MaterialMenuActivity.open(this, "控制台菜单", rows)
+    }
 
-    private fun getOrCreateSettingsMenu(anchor: ImageView): PopupMenu {
-        settingsPopupMenu?.let { return it }
-
-        val popupMenu = PopupMenu(this, anchor)
-        popupMenu.menu.add(Menu.NONE, MENU_EXIT, 0, "退出${getString(R.string.app_name)}")
-        popupMenu.menu.add(Menu.NONE, MENU_CHECK_UPDATE, 1, "立即更新")
-        popupMenu.menu.add(Menu.NONE, OPEN_WEB, 2, "打开Web控制台")
-        popupMenu.menu.add(Menu.NONE, OPEN_CLOCK, 3, "打开小屏时钟模式")
-        popupMenu.menu.add(Menu.NONE, OPEN_DESK, 4, "打开大屏时钟模式")
-        popupMenu.menu.add(Menu.NONE, OPEN_APPLIST, 5, "打开应用列表")
-        popupMenu.menu.add(Menu.NONE, CONFIG_KEY_BINDING, 6, "按键绑定")
-        popupMenu.menu.add(Menu.NONE, TOGGLE_HOME_LAUNCHER, 7, "作为桌面").apply {
-            isCheckable = true
-        }
-        settingsMenuItems.forEachIndexed { index, item ->
-            popupMenu.menu.add(Menu.NONE, MENU_SETTING_START + index, index + 8, item.label).apply {
-                isCheckable = true
-            }
-        }
-        popupMenu.menu.add(Menu.NONE, OPEN_DEVICE_ADMIN, MENU_SETTING_START + settingsMenuItems.size, "授权熄屏权限")
-        popupMenu.menu.add(Menu.NONE, OPEN_ACCESSIBILITY_SETTINGS, MENU_SETTING_START + settingsMenuItems.size + 1, "辅助功能设置")
-        popupMenu.menu.add(Menu.NONE, OPEN_NOTIFICATION_FORWARD_URL, MENU_SETTING_START + settingsMenuItems.size + 2, "通知转发设置")
-        popupMenu.menu.add(Menu.NONE, OPEN_TODO_URL, MENU_SETTING_START + settingsMenuItems.size + 3, "待办接口URL")
-        popupMenu.menu.add(Menu.NONE, TOGGLE_COMPUTER_SPEAKER, MENU_SETTING_START + settingsMenuItems.size + 4, "作为电脑音箱").apply {
-            isCheckable = true
-        }
-        popupMenu.menu.add(Menu.NONE, TOGGLE_CAMERA_SERVER, MENU_SETTING_START + settingsMenuItems.size + 5, "IP摄像头").apply {
-            isCheckable = true
-        }
-        popupMenu.menu.add(Menu.NONE, EDIT_CAMERA_PASSWORD, MENU_SETTING_START + settingsMenuItems.size + 6, "摄像头密码")
-        popupMenu.menu.add(Menu.NONE, CONFIG_CAMERA_AUTO_BRIGHTNESS, MENU_SETTING_START + settingsMenuItems.size + 7, "摄像头自动亮度").apply {
-            isCheckable = true
-        }
-        popupMenu.menu.add(Menu.NONE, CONFIG_XIAOZHI, MENU_SETTING_START + settingsMenuItems.size + 8, "小智AI").apply {
-            isCheckable = true
-        }
-        popupMenu.menu.add(Menu.NONE, OPEN_DEVELOPER_OPTIONS, MENU_SETTING_START + settingsMenuItems.size + 9, "开发者选项")
-
-        popupMenu.setOnMenuItemClickListener { menuItem ->
-            if (menuItem.itemId == MENU_EXIT) {
-                exitApp()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == MENU_CHECK_UPDATE) {
-                MeUpdater.checkAndUpdate(this)
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_WEB) {
-                startActivity(Intent(this, WebActivity::class.java))
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_CLOCK) {
-                startActivity(Intent(this, ClockActivity::class.java))
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_DESK) {
-                startActivity(Intent(this, DeskActivity::class.java))
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_APPLIST) {
-                startActivity(Intent(this, AppListActivity::class.java))
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == CONFIG_KEY_BINDING) {
-                showKeyBindingDialog()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == TOGGLE_HOME_LAUNCHER) {
-                toggleHomeLauncher(menuItem.isChecked)
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_DEVICE_ADMIN) {
-                openDeviceAdminSettings()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_ACCESSIBILITY_SETTINGS) {
-                openAccessibilitySettings()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_NOTIFICATION_FORWARD_URL) {
-                showNotificationForwardSettingsDialog()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_TODO_URL) {
-                showTodoUrlDialog()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == TOGGLE_CAMERA_SERVER) {
-                toggleCameraServer(menuItem.isChecked)
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == TOGGLE_COMPUTER_SPEAKER) {
-                val enabled = !menuItem.isChecked
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != MaterialMenuActivity.REQUEST) return
+        dpadPassthrough = false
+        dpadCenterLongPressTriggered = false
+        xiaozhiClickGate.reset()
+        if (resultCode != RESULT_OK) return
+        when (data?.getIntExtra(MaterialMenuActivity.ACTION, 0)) {
+            MENU_EXIT -> exitApp()
+            MENU_CHECK_UPDATE -> MeUpdater.checkAndUpdate(this)
+            OPEN_WEB -> startActivity(Intent(this, WebActivity::class.java))
+            OPEN_CLOCK -> startActivity(Intent(this, ClockActivity::class.java))
+            OPEN_DESK -> startActivity(Intent(this, DeskActivity::class.java))
+            OPEN_APPLIST -> startActivity(Intent(this, AppListActivity::class.java))
+            MENU_PLAY_PAUSE -> MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            MENU_FAST_FORWARD -> MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+            MENU_STOP_PLAYBACK -> MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
+            MENU_PREVIOUS_TRACK -> MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            MENU_NEXT_TRACK -> MeService.me?.keyHandleAction(2147483645)
+            CONFIG_KEY_BINDING -> showKeyBindingDialog()
+            TOGGLE_HOME_LAUNCHER -> toggleHomeLauncher(isHomeLauncherEnabled())
+            OPEN_DEVICE_ADMIN -> openDeviceAdminSettings()
+            OPEN_ACCESSIBILITY_SETTINGS -> openAccessibilitySettings()
+            OPEN_NOTIFICATION_FORWARD_URL -> showNotificationForwardSettingsDialog()
+            OPEN_TODO_URL -> showTodoUrlDialog()
+            TOGGLE_CAMERA_SERVER -> toggleCameraServer(MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER))
+            TOGGLE_COMPUTER_SPEAKER -> {
+                val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER)
                 MeSettings.setEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER, enabled)
-                menuItem.isChecked = enabled
                 MeService.me?.syncCameraServerSetting()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == EDIT_CAMERA_PASSWORD) {
-                showCameraPasswordDialog()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == CONFIG_CAMERA_AUTO_BRIGHTNESS) {
-                showCameraAutoBrightnessDialog()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == OPEN_DEVELOPER_OPTIONS) {
-                openDeveloperOptions()
-                return@setOnMenuItemClickListener true
-            } else if (menuItem.itemId == CONFIG_XIAOZHI) {
-                // 勾选只是回显，点一下打开设置弹窗，不直接切换开关
-                menuItem.isChecked = MeSettings.isEnabled(this, MeSettings.KEY_XIAOZHI)
-                showXiaozhiSettingsDialog()
-                return@setOnMenuItemClickListener true
             }
-
-
-            val settingItem = settingsMenuItems.getOrNull(menuItem.itemId - MENU_SETTING_START)
-            if (settingItem != null) {
-                val enabled = !menuItem.isChecked
-                MeSettings.setEnabled(this, settingItem.key, enabled)
-                if (settingItem.key == MeSettings.KEY_NO_SCREEN) {
-                    useClockMode = !enabled &&
-                            MeSettings.isEnabled(this, MeSettings.KEY_CLOCK)
-                }
-                if (settingItem.key == MeSettings.KEY_LYRICS) {
-                    MeService.me?.syncLyricsSetting()
-                }
-                menuItem.isChecked = enabled
-                true
-            } else {
-                false
-            }
+            EDIT_CAMERA_PASSWORD -> if (MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER)) showCameraPasswordDialog()
+            CONFIG_CAMERA_AUTO_BRIGHTNESS -> showCameraAutoBrightnessDialog()
+            OPEN_DEVELOPER_OPTIONS -> openDeveloperOptions()
+            CONFIG_XIAOZHI -> showXiaozhiSettingsDialog()
         }
-        popupMenu.setOnDismissListener {
-            // 长按 Center 进入菜单后，返回时恢复应用自身的按键劫持。
-            dpadPassthrough = false
-            dpadCenterLongPressTriggered = false
-            xiaozhiClickGate.reset()
-        }
-        settingsPopupMenu = popupMenu
-        return popupMenu
     }
 
     private fun homeLauncherComponent() =
@@ -522,10 +634,7 @@ class MainActivity : AppCompatActivity() {
                 },
                 PackageManager.DONT_KILL_APP
             )
-            settingsPopupMenu?.menu?.findItem(TOGGLE_HOME_LAUNCHER)?.isChecked = enabled
         } catch (_: Exception) {
-            settingsPopupMenu?.menu?.findItem(TOGGLE_HOME_LAUNCHER)?.isChecked =
-                isHomeLauncherEnabled()
             Toast.makeText(this, "桌面设置修改失败", Toast.LENGTH_LONG).show()
             return
         }
@@ -603,7 +712,6 @@ class MainActivity : AppCompatActivity() {
     private fun toggleCameraServer(currentlyChecked: Boolean) {
         if (currentlyChecked) {
             MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_SERVER, false)
-            settingsPopupMenu?.menu?.findItem(TOGGLE_CAMERA_SERVER)?.isChecked = false
             MeService.me?.syncCameraServerSetting()
             return
         }
@@ -631,7 +739,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun enableCameraServer() {
         MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_SERVER, true)
-        settingsPopupMenu?.menu?.findItem(TOGGLE_CAMERA_SERVER)?.isChecked = true
         MeService.me?.syncCameraServerSetting()
     }
 
@@ -641,7 +748,6 @@ class MainActivity : AppCompatActivity() {
         if (!enabled) XiaozhiAssistant.stop("设置里关闭")
         MeService.me?.syncXiaozhiSetting()
         XiaozhiAssistant.reloadConfig()
-        settingsPopupMenu?.menu?.findItem(CONFIG_XIAOZHI)?.isChecked = enabled
     }
 
     private fun hasRecordAudioPermission(): Boolean =
@@ -665,8 +771,8 @@ class MainActivity : AppCompatActivity() {
             setSelection(text.length)
         }
 
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("摄像头密码")
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("IP 摄像头密码")
             .setView(input)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存", null)
@@ -782,12 +888,12 @@ class MainActivity : AppCompatActivity() {
             container.addView(seekBar)
         }
 
-        val enabledSwitch = Switch(this).apply {
-            text = "启用摄像头自动亮度"
+        val enabledSwitch = MaterialSwitch(this).apply {
+            text = "启用自动亮度"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
         }
         container.addView(enabledSwitch)
-        val faceWakeSwitch = Switch(this).apply {
+        val faceWakeSwitch = MaterialSwitch(this).apply {
             text = "人脸检测触发亮屏/无人脸熄屏"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_FACE_WAKE)
             setOnCheckedChangeListener { _, checked ->
@@ -809,7 +915,7 @@ class MainActivity : AppCompatActivity() {
         addBrightnessField("档位2系统亮度 (0-255)", level2)
         addBrightnessField("档位3系统亮度 (0-255)", level3)
         addBrightnessField("档位4系统亮度 (0-255)", level4)
-        val closeScreenSwitch = Switch(this).apply {
+        val closeScreenSwitch = MaterialSwitch(this).apply {
             text = "档位0关闭屏幕（关闭时设置亮度0）"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN)
             setOnCheckedChangeListener { button, checked ->
@@ -820,7 +926,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         container.addView(closeScreenSwitch)
-        val closeScreenLevel1Switch = Switch(this).apply {
+        val closeScreenLevel1Switch = MaterialSwitch(this).apply {
             text = "档位1关闭屏幕（关闭时设置上面的亮度）"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN_LEVEL_1)
             setOnCheckedChangeListener { button, checked ->
@@ -831,7 +937,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         container.addView(closeScreenLevel1Switch)
-        val closeScreenKeepScreenOnSwitch = Switch(this).apply {
+        val closeScreenKeepScreenOnSwitch = MaterialSwitch(this).apply {
             text = "保持亮屏时仍关闭屏幕"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN_KEEP_SCREEN_ON)
             setOnCheckedChangeListener { button, checked ->
@@ -855,8 +961,8 @@ class MainActivity : AppCompatActivity() {
         addNumberField("检测间隔（分钟，可小数，0连续）", interval)
         val scroll = ScrollView(this).apply { addView(container) }
         val currentBrightnessLevel = MeService.me?.ambientBrightnessLevel() ?: 4
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("摄像头自动亮度（当前等级 $currentBrightnessLevel，系统亮度 ${MeService.me?.ambientBrightnessValue() ?: 255}）")
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle("自动亮度（当前等级 $currentBrightnessLevel，系统亮度 ${MeService.me?.ambientBrightnessValue() ?: 255}）")
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存", null)
@@ -873,7 +979,7 @@ class MainActivity : AppCompatActivity() {
                     val level = MeService.me?.ambientBrightnessLevel() ?: 4
                     val value = MeService.me?.ambientBrightnessValue() ?: 255
                     val faceStatus = MeService.me?.ambientFaceStatus() ?: "未开启"
-                    dialog.setTitle("摄像头自动亮度（当前等级 $level，系统亮度 $value，人脸：$faceStatus）")
+                    dialog.setTitle("自动亮度（当前等级 $level，系统亮度 $value，人脸：$faceStatus）")
                     mainHandler.postDelayed(this, 500L)
                 }
             }
@@ -990,7 +1096,6 @@ class MainActivity : AppCompatActivity() {
             enableCameraServer()
         } else {
             MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_SERVER, false)
-            settingsPopupMenu?.menu?.findItem(TOGGLE_CAMERA_SERVER)?.isChecked = false
             Toast.makeText(this, "摄像头和麦克风权限都未授权", Toast.LENGTH_LONG).show()
         }
     }
@@ -1018,7 +1123,7 @@ class MainActivity : AppCompatActivity() {
         }
         container.addView(input)
 
-        val screenOffOnlySwitch = Switch(this).apply {
+        val screenOffOnlySwitch = MaterialSwitch(this).apply {
             text = "亮屏时不推送"
             isChecked = MeSettings.isEnabled(
                 this@MainActivity,
@@ -1075,7 +1180,7 @@ class MainActivity : AppCompatActivity() {
 
         val scroll = ScrollView(this).apply { addView(container) }
 
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("通知转发设置")
             .setView(scroll)
             .setNegativeButton("取消", null)
@@ -1112,7 +1217,7 @@ class MainActivity : AppCompatActivity() {
             setSelection(text.length)
         }
 
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("待办接口URL")
             .setView(input)
             .setNegativeButton("取消", null)
@@ -1153,7 +1258,7 @@ class MainActivity : AppCompatActivity() {
                 captureDialog?.dismiss()
             }
 
-            val dialog = AlertDialog.Builder(this)
+            val dialog = MaterialAlertDialogBuilder(this)
                 .setTitle("绑定「${action.label}」")
                 .setMessage("请按下要绑定的按键")
                 .setNegativeButton("取消", null)
@@ -1187,27 +1292,35 @@ class MainActivity : AppCompatActivity() {
                 gravity = android.view.Gravity.CENTER_VERTICAL
                 setPadding(0, dp(4), 0, dp(4))
             }
-            row.addView(TextView(this).apply {
-                text = action.label
-                textSize = 15f
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            })
+            val labels = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, 0, dp(6), 0)
+                addView(TextView(context).apply {
+                    text = action.label
+                    textSize = 15f
+                })
+            }
+            row.addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
             val valueView = TextView(this).apply {
                 textSize = 13f
-                setPadding(dp(6), 0, dp(6), 0)
+                setTextColor(colorRole(com.google.android.material.R.attr.colorOnSurfaceVariant))
             }
             valueViews[action.id] = valueView
-            row.addView(valueView)
-            row.addView(Button(this).apply {
+            labels.addView(valueView)
+            val bindButton = layoutInflater.inflate(R.layout.key_binding_button, row, false) as TextView
+            row.addView(bindButton.apply {
                 text = "绑定"
+                contentDescription = "绑定${action.label}"
                 textSize = 12f
                 minWidth = 0
                 minimumWidth = 0
                 setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener { startCapture(action) }
             })
-            row.addView(Button(this).apply {
+            val deleteButton = layoutInflater.inflate(R.layout.key_binding_delete_button, row, false) as TextView
+            row.addView(deleteButton.apply {
                 text = "删除"
+                contentDescription = "删除${action.label}的绑定"
                 textSize = 12f
                 minWidth = 0
                 minimumWidth = 0
@@ -1221,7 +1334,7 @@ class MainActivity : AppCompatActivity() {
             refreshValue(action.id)
         }
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("按键绑定")
             .setView(ScrollView(this).apply { addView(container) })
             .setNegativeButton("取消", null)
@@ -1270,7 +1383,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // 总开关：没有麦克风权限时先申请，授权回来再自动打开
-        val enableSwitch = Switch(this).apply {
+        val enableSwitch = MaterialSwitch(this).apply {
             text = "启用小智AI"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_XIAOZHI)
         }
@@ -1330,21 +1443,21 @@ class MainActivity : AppCompatActivity() {
         }
         container.addView(silenceInput)
 
-        val autoContinueSwitch = Switch(this).apply {
+        val autoContinueSwitch = MaterialSwitch(this).apply {
             text = "连续对话"
             isChecked = MeSettings.isXiaozhiAutoContinue(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
         }
         container.addView(autoContinueSwitch)
 
-        val pauseMediaSwitch = Switch(this).apply {
+        val pauseMediaSwitch = MaterialSwitch(this).apply {
             text = "对话时暂停音乐"
             isChecked = MeSettings.isXiaozhiPauseMedia(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
         }
         container.addView(pauseMediaSwitch)
 
-        val micDenoiseSwitch = Switch(this).apply {
+        val micDenoiseSwitch = MaterialSwitch(this).apply {
             text = "麦克风降噪"
             isChecked = MeSettings.isXiaozhiMicDenoise(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1352,7 +1465,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(micDenoiseSwitch)
 
         // 说话打断：播报中音量突然变高就当成人在说话，直接打断。
-        val talkInterruptSwitch = Switch(this).apply {
+        val talkInterruptSwitch = MaterialSwitch(this).apply {
             text = "说话打断"
             isChecked = MeSettings.isXiaozhiTalkInterrupt(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1370,7 +1483,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(2), 0, dp(6))
         })
 
-        val allowPhotoSwitch = Switch(this).apply {
+        val allowPhotoSwitch = MaterialSwitch(this).apply {
             text = "允许拍照"
             isChecked = MeSettings.isXiaozhiAllowPhoto(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1389,7 +1502,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(allowPhotoSwitch)
 
         // 语音唤醒：需要额外装一个插件 APK，没装就弹窗引导下载
-        val wakeDenoiseSwitch = Switch(this).apply {
+        val wakeDenoiseSwitch = MaterialSwitch(this).apply {
             text = "待机监听唤醒时麦克风降噪"
             isChecked = MeSettings.isXiaozhiWakeDenoise(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1437,7 +1550,7 @@ class MainActivity : AppCompatActivity() {
             addView(wakeSensitivityBar)
         }
 
-        val voiceWakeSwitch = Switch(this).apply {
+        val voiceWakeSwitch = MaterialSwitch(this).apply {
             text = "语音唤醒"
             isChecked = MeSettings.isXiaozhiVoiceWake(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1471,7 +1584,7 @@ class MainActivity : AppCompatActivity() {
 
         val scroll = ScrollView(this).apply { addView(container) }
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle("小智AI")
             .setView(scroll)
             .setNegativeButton("关闭", null)
@@ -1506,7 +1619,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showVoiceWakeInstallDialog() {
         val installed = MeUpdater.pluginVersionName(this)
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("需要语音唤醒插件")
             .setMessage(
                 "语音唤醒功能放在单独的插件里（约 30MB），装完才能开启。\n\n" +
@@ -1525,13 +1638,13 @@ class MainActivity : AppCompatActivity() {
         wsInput: EditText,
         tokenInput: EditText,
         silenceInput: EditText,
-        autoContinueSwitch: Switch,
-        pauseMediaSwitch: Switch,
-        micDenoiseSwitch: Switch,
-        allowPhotoSwitch: Switch,
-        voiceWakeSwitch: Switch,
-        talkInterruptSwitch: Switch,
-        wakeDenoiseSwitch: Switch,
+        autoContinueSwitch: MaterialSwitch,
+        pauseMediaSwitch: MaterialSwitch,
+        micDenoiseSwitch: MaterialSwitch,
+        allowPhotoSwitch: MaterialSwitch,
+        voiceWakeSwitch: MaterialSwitch,
+        talkInterruptSwitch: MaterialSwitch,
+        wakeDenoiseSwitch: MaterialSwitch,
         wakeKeywordsInput: EditText,
         wakeSensitivityBar: SeekBar
     ) {
@@ -1575,7 +1688,7 @@ class MainActivity : AppCompatActivity() {
         if (isFinishing) {
             return
         }
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle("允许后台运行")
             .setMessage("系统在息屏后会限制后台网络并推迟闹钟。将本应用加入电池优化白名单，闹钟和局域网访问才稳定。")
             .setPositiveButton("去设置") { _, _ ->
@@ -1656,6 +1769,7 @@ class MainActivity : AppCompatActivity() {
     fun shellOnEnter() {
         val shellInput = findViewById<EditText>(R.id.shellInput)
         val cmd = shellInput.text.toString()
+        if (cmd.isBlank()) return
         shellInput.setText("")
         print2LogView("> $cmd")
         MeService.me?.send2Shell(cmd)
@@ -1668,8 +1782,6 @@ class MainActivity : AppCompatActivity() {
         if (::logScrollView.isInitialized) {
             logScrollView.removeCallbacks(scrollLogToBottom)
         }
-        settingsPopupMenu?.dismiss()
-        settingsPopupMenu = null
         print2LogView("控制台退出...")
 //        mediaButtonReceiverDestroy()
 //        stopService(Intent(this, MeService::class.java))
@@ -1696,6 +1808,17 @@ class MainActivity : AppCompatActivity() {
             if (keyEvent?.action == KeyEvent.ACTION_UP && keyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
                 dpadCenterLongPressTriggered = false
             }
+            return super.dispatchKeyEvent(keyEvent)
+        }
+        val focused = currentFocus
+        val controlsHaveFocus = focused?.parent == findViewById<View>(R.id.console_actions) && focused != null
+        val keyCode = keyEvent?.keyCode
+        // Keep the physical media shortcuts when the console itself is focused, but give
+        // navigation/confirm keys to a toolbar button once the user explicitly focuses it.
+        if (keyCode == KeyEvent.KEYCODE_TAB || (controlsHaveFocus && keyCode in setOf(
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER
+            ))) {
             return super.dispatchKeyEvent(keyEvent)
         }
         val xiaozhiEnabled = MeSettings.xiaozhiEnabled
