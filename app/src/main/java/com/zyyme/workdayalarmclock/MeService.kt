@@ -22,6 +22,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.StatFs
+import android.os.SystemClock
 import android.support.v4.media.session.PlaybackStateCompat
 import android.util.DisplayMetrics
 import android.util.Log
@@ -46,6 +47,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
+import java.io.FileReader
 import java.io.IOException
 import java.io.InputStreamReader
 import java.io.PrintWriter
@@ -171,6 +173,9 @@ class MeService : Service() {
         private const val PLAYBACK_RETRY_DELAY_MS = 1000L
         private const val PLAYBACK_RESUME_REWIND_MS = 2000
         private const val PLAYBACK_CHECKPOINT_INTERVAL_MS = 1000L
+
+        /** 读主频的 sysfs 节点，按顺序试：硬件上限优先，没有再用当前策略上限 */
+        private val CPU_FREQ_NODES = arrayOf("cpuinfo_max_freq", "scaling_max_freq")
         private const val WEATHER_UPDATE_INTERVAL_MS = 60L * 60L * 1000L
         /** 界面恢复时补 wake 的最小间隔 */
         private const val NEXT_WAKE_REFRESH_INTERVAL_MS = 60L * 1000L
@@ -253,6 +258,12 @@ class MeService : Service() {
     @Volatile private var screenOffWhenStreamStop = false
     private lateinit var ambientBrightness: AmbientBrightnessController
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val periodicUpdateCheck = object : Runnable {
+        override fun run() {
+            MeUpdater.autoSilentUpdate(this@MeService)
+            mainHandler.postDelayed(this, MeUpdater.AUTO_CHECK_INTERVAL_MS)
+        }
+    }
     private val autoBackClockHandler = Handler(Looper.getMainLooper())
     private var autoBackClockRunnable: Runnable? = null
     private var startupClockReturnRunnable: Runnable? = null
@@ -349,6 +360,7 @@ class MeService : Service() {
         KeyBindings.ensureLoaded(this)
         // 按键路径要用的开关也读进内存
         MeSettings.ensureFlagsLoaded(this)
+        mainHandler.post(periodicUpdateCheck)
         ambientBrightness = AmbientBrightnessController(this) { message ->
             print2LogView(message)
         }
@@ -992,12 +1004,155 @@ class MeService : Service() {
             info.availMem / 1048576L
         } catch (e: Exception) { -1L })
 
+        json.put("cpuCores", cpuCores())
+        var cpuLoadPercent = cpuPercent()
+        if (cpuLoadPercent == -1) {
+            cpuLoadPercent = readLoadAvgPercent()
+        }
+        if (cpuLoadPercent == -1) {
+            cpuLoadPercent = cpuLoadPercent()
+        }
+        json.put("cpuLoadPercent", cpuLoadPercent)
+        json.put("cpuMaxFreqMHz", cpuMaxFreq())
+
         json.put("playing", isMediaPlaying())
         json.put("version", try {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "1.0"
         } catch (e: Exception) { "1.0" })
 
         return json.toString()
+    }
+
+    // ---------------- CPU 状态（MCP 设备状态用） ----------------
+
+    private var cpuCoresCache = -1
+    private var cpuMaxFreqCache = -1
+
+    /**
+     * 本进程的 CPU 占用率：`Process.getElapsedCpuTime()` 是进程累计 CPU 毫秒数，
+     * 只有真的有人问状态时才跑，不挂定时器。
+     */
+    private fun cpuLoadPercent(): Int {
+        val firstCpuMs = android.os.Process.getElapsedCpuTime()
+        val firstAt = SystemClock.elapsedRealtime()
+        try {
+            Thread.sleep(1000L)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return -1
+        }
+        val secondCpuMs = android.os.Process.getElapsedCpuTime()
+        val cores = cpuCores()
+        if (cores <= 0) return -1
+        return ((secondCpuMs - firstCpuMs) * 100 / (1000L * cores)).toInt().coerceIn(0, 100)
+    }
+
+    /**
+     * 整机 CPU 占用  新系统可能没权限
+     */
+    fun cpuPercent(): Int {
+        fun read(): LongArray? {
+            return try {
+                val line = BufferedReader(FileReader("/proc/stat")).use { it.readLine() } ?: return null
+                val parts = line.trim().split(' ').filter { it.isNotEmpty() }
+                // cpu user nice system idle ...
+                if (parts.size < 5) return null
+                val busy = (parts[1].toLongOrNull() ?: return null) +
+                        (parts[3].toLongOrNull() ?: return null)
+                val idle = parts[4].toLongOrNull() ?: return null
+                longArrayOf(busy, busy + idle)
+            } catch (e: Exception) {
+                null
+            }
+        }
+        val first = read() ?: return -1
+        try {
+            Thread.sleep(1000L)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return -1
+        }
+        val second = read() ?: return -1
+        val total = second[1] - first[1]
+        if (total <= 0) return -1
+        return ((second[0] - first[0]) * 100 / total).toInt().coerceIn(0, 100)
+    }
+
+    /**
+     * 1分钟系统负载算的百分比
+     */
+    private fun readLoadAvgPercent(): Int {
+        return try {
+            val text = BufferedReader(FileReader("/proc/loadavg")).use { it.readLine() } ?: return -1
+            val load = text.trim().split(' ').firstOrNull()?.toDoubleOrNull() ?: return -1
+            val cores = cpuCores()
+            if (cores <= 0) -1 else (load * 100 / cores).toInt().coerceIn(0, 100)
+        } catch (e: Exception) {
+            -1
+        }
+    }
+
+    /** 物理核数：/sys/devices/system/cpu/present，读不到退 availableProcessors */
+    private fun cpuCores(): Int {
+        if (cpuCoresCache > 0) return cpuCoresCache
+        var cores = -1
+        try {
+            cores = parseCpuList(File("/sys/devices/system/cpu/present").readText().trim())
+        } catch (e: Exception) {
+        }
+        if (cores <= 0) cores = Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        cpuCoresCache = cores
+        return cores
+    }
+
+    /** "0-3" → 4，"0-1,4-5" → 4，"0" → 1；解析不出来给 -1 */
+    private fun parseCpuList(raw: String): Int {
+        if (raw.isEmpty()) return -1
+        var count = 0
+        for (part in raw.split(',')) {
+            val range = part.trim()
+            if (range.isEmpty()) continue
+            val dash = range.indexOf('-')
+            if (dash < 0) {
+                if (range.toIntOrNull() == null) return -1
+                count++
+            } else {
+                val from = range.substring(0, dash).trim().toIntOrNull() ?: return -1
+                val to = range.substring(dash + 1).trim().toIntOrNull() ?: return -1
+                if (to < from) return -1
+                count += to - from + 1
+            }
+        }
+        return if (count > 0) count else -1
+    }
+
+    /**
+     * 最高主频（MHz）：直接读最后一个核的 cpuinfo_max_freq。
+     * 大小核的编号是"小核在前、大核在后"，最后一个就是最大核；
+     * 那个节点读不到（个别 ROM 藏了 cpufreq）再往前一个个试，全都没有给 -1。
+     */
+    private fun cpuMaxFreq(): Int {
+        if (cpuMaxFreqCache > 0) return cpuMaxFreqCache
+        val cores = cpuCores()
+        if (cores <= 0) return -1
+        for (index in cores - 1 downTo 0) {
+            for (node in CPU_FREQ_NODES) {
+                val khz = readNumberFile("/sys/devices/system/cpu/cpu$index/cpufreq/$node")
+                if (khz > 0) {
+                    cpuMaxFreqCache = (khz / 1000).toInt()
+                    return cpuMaxFreqCache
+                }
+            }
+        }
+        return -1
+    }
+
+    private fun readNumberFile(path: String): Long {
+        return try {
+            File(path).readText().trim().toLong()
+        } catch (e: Exception) {
+            0L
+        }
     }
 
     /**
@@ -1298,6 +1453,7 @@ class MeService : Service() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(periodicUpdateCheck)
         clearLyrics()
         XiaozhiAssistant.shutdown()
         stopMediaTrackLongPress()
@@ -1604,6 +1760,9 @@ class MeService : Service() {
                 // 移动进度条的默认值
                 val seek = s.substring(6)
                 defaultSeek = seek.toInt()
+            } else if (s == "SYSINFO") {
+                // 输出系统信息
+                if (fromPipe) print2LogView(deviceStatusJson())
             } else if (s == "STOP") {
                 print2LogView("停止播放")
                 stopPlayback()
@@ -1733,18 +1892,14 @@ class MeService : Service() {
                         } else {
                             print2LogView("未删除（未知键）: $key")
                         }
-                    } else if (MeSettings.setRaw(this, key, value)) {
+                    } else if (MeSettings.setRaw(this, key, value.replace("\\n", "\n"))) {
                         print2LogView("已保存设置 $key")
                     } else {
                         print2LogView("设置未写入（未知键或值类型不对）: $key")
                     }
                 }
             } else if (s == "HASUPDATE") {
-                // go检测到有新版本，在菜单里「立即更新」的显示
-                MeUpdater.onHasUpdate()
-                print2LogView("点击右上角菜单「立即更新」")
-                // root 设备自动静默更新（下载→静默安装→重启）
-                MeUpdater.autoSilentUpdate(this)
+                if (fromPipe) MeUpdater.autoSilentUpdate(this)
             } else if (s == "AI" || s.startsWith("AI ")) {
                 // Go 侧将来的唤醒入口
                 XiaozhiAssistant.onPipeCommand(if (s.length > 3) s.substring(3) else "")

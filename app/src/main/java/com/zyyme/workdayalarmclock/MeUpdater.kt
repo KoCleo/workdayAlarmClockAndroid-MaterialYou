@@ -26,8 +26,10 @@ import java.util.Locale
  * 进度全部输出到控制台(logView)
  */
 object MeUpdater {
-    private const val REPO = "zanjie1999/workdayAlarmClockAndroid"
-    private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO/releases/latest"
+    private const val PLUGIN_REPO = "zanjie1999/workdayAlarmClockAndroid"
+    private const val APP_REPO = "KoCleo/workdayAlarmClockAndroid-MaterialYou"
+    private const val LATEST_RELEASE_API = "https://api.github.com/repos/$APP_REPO/releases/latest"
+    internal const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
 
     /** 语音唤醒插件：单独一个 release，tag 固定为 voicewake */
     const val PLUGIN_PKG = "com.zyyme.workdayalarmclock.voicewake"
@@ -37,10 +39,10 @@ object MeUpdater {
      * 低于它的插件一律按「没装」处理，逼用户更新——老插件缺新接口、缺模型，
      * 放过它只会在运行时炸出更难查的问题（AbstractMethodError / 模型找不到）。
      */
-    const val PLUGIN_MIN_VERSION_CODE = 3
+    const val PLUGIN_MIN_VERSION_CODE = 4
     private const val PLUGIN_RELEASE_TAG = "voicewake"
     private const val PLUGIN_RELEASE_API =
-        "https://api.github.com/repos/$REPO/releases/tags/$PLUGIN_RELEASE_TAG"
+        "https://api.github.com/repos/$PLUGIN_REPO/releases/tags/$PLUGIN_RELEASE_TAG"
     private const val PLUGIN_APK_FALLBACK_NAME = "voicewake.apk"
     // 加速下载，拼在完整的 github 地址前面
     private const val ACCELERATE_PREFIX = "https://gh-proxy.com/"
@@ -56,7 +58,6 @@ object MeUpdater {
     private const val ROOT_CHECK_TIMEOUT_MS = 60_000L
     private const val ROOT_INSTALL_TIMEOUT_MS = 120_000L
     private const val SILENT_INSTALL_TMP_PATH = "/data/local/tmp/workdayalarmclock_update.apk"
-    private const val APP_MAIN_ACTIVITY = "com.zyyme.workdayalarmclock/.MainActivity"
 
     private data class ReleaseInfo(val version: String, val apkUrl: String, val apkName: String)
 
@@ -89,12 +90,7 @@ object MeUpdater {
     @Volatile
     private var pendingIsPlugin = false
 
-    /**
-     * go 侧检测到有新版本，这里只记标志，不打日志
-     */
-    fun onHasUpdate() {
-        hasUpdate = true
-    }
+    private var lastAutoCheckAt = -AUTO_CHECK_INTERVAL_MS
 
     /**
      * 文件检测 su 是否存在（不执行 su，不弹授权框）
@@ -156,11 +152,12 @@ object MeUpdater {
     /**
      * 复制到 /data/local/tmp 后静默安装，成功后拉起 MainActivity
      */
-    private fun silentInstallAndRestart(apk: File): Boolean {
+    private fun silentInstallAndRestart(context: Context, apk: File): Boolean {
+        val mainActivity = "${context.packageName}/${MainActivity::class.java.name}"
         val command = "cp '${apk.absolutePath}' $SILENT_INSTALL_TMP_PATH" +
             " && chmod 644 $SILENT_INSTALL_TMP_PATH" +
             " && pm install -r $SILENT_INSTALL_TMP_PATH" +
-            " && am start -n $APP_MAIN_ACTIVITY"
+            " && am start -n $mainActivity"
         log("开始静默安装 ${apk.name}")
         val result = runAsRoot(command, ROOT_INSTALL_TIMEOUT_MS)
         val success = result.exitCode == 0
@@ -253,7 +250,7 @@ object MeUpdater {
         }
         return ReleaseInfo(
             PLUGIN_RELEASE_TAG,
-            "https://github.com/$REPO/releases/download/$PLUGIN_RELEASE_TAG/$PLUGIN_APK_FALLBACK_NAME",
+            "https://github.com/$PLUGIN_REPO/releases/download/$PLUGIN_RELEASE_TAG/$PLUGIN_APK_FALLBACK_NAME",
             PLUGIN_APK_FALLBACK_NAME
         )
     }
@@ -283,36 +280,45 @@ object MeUpdater {
     private fun doUpdate(context: Context, silent: Boolean = false) {
         val currentVersion = versionName(context)
         val info = resolveReleaseInfo(currentVersion) ?: return
+        installUpdate(context, info, silent)
+    }
+
+    private fun installUpdate(context: Context, info: ReleaseInfo, silent: Boolean) {
         val apk = download(context, info) ?: return
         log("下载完成 ${apk.absolutePath}")
+        val apkPackage = context.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)?.packageName
+        if (apkPackage != context.packageName) {
+            log("更新包不适用于当前应用，已跳过安装")
+            return
+        }
         if (silent) {
-            silentInstallAndRestart(apk)
+            if (MeSettings.isEnabled(context, MeSettings.KEY_AUTO_UPDATE)) silentInstallAndRestart(context, apk)
         } else {
             install(context, apk)
         }
     }
 
-    /**
-     * 收到 HASUPDATE 后：运行一次 su 确认 root 授权，授权成功才自动静默更新
-     */
-    fun autoSilentUpdate(context: Context) {
-        if (updating) {
-            log("正在更新中，请稍候…")
-            return
-        }
+    @Synchronized
+    fun autoSilentUpdate(context: Context, checkNow: Boolean = false) {
+        if (!MeSettings.isEnabled(context, MeSettings.KEY_AUTO_UPDATE) || updating) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!checkNow && now - lastAutoCheckAt < AUTO_CHECK_INTERVAL_MS) return
+        lastAutoCheckAt = now
         updating = true
         val appContext = context.applicationContext
         Thread {
             try {
-                // 运行一次 su 检查 root 授权，没授权就不自动下载
-                if (!requestRootPermission()) {
-                    log("未获得 root 授权，不自动更新")
+                val info = resolveReleaseInfo(versionName(appContext)) ?: return@Thread
+                if (!MeSettings.isEnabled(appContext, MeSettings.KEY_AUTO_UPDATE)) return@Thread
+                if (!hasSuBinary() || !requestRootPermission()) {
+                    log("发现新版本，请在菜单选择「立即更新」")
                     return@Thread
                 }
-                doUpdate(appContext, silent = true)
+                if (MeSettings.isEnabled(appContext, MeSettings.KEY_AUTO_UPDATE)) {
+                    installUpdate(appContext, info, silent = true)
+                }
             } catch (e: Exception) {
-                log("静默更新出错：$e")
-                e.printStackTrace()
+                log("自动更新检查失败：${e.message}")
             } finally {
                 updating = false
             }
@@ -325,6 +331,11 @@ object MeUpdater {
     private fun resolveReleaseInfo(currentVersion: String): ReleaseInfo? {
         log("当前版本 $currentVersion，正在检查新版本…")
         val latest = fetchLatestRelease()
+        hasUpdate = latest != null && isNewer(latest.version, currentVersion)
+        if (latest == null) {
+            log("没有可用的兼容更新包")
+            return null
+        }
         if (!isNewer(latest.version, currentVersion)) {
             log("已是最新版本 ${latest.version}，无需更新")
             return null
@@ -336,34 +347,19 @@ object MeUpdater {
     /**
      * 获取最新的release信息
      */
-    private fun fetchLatestRelease(): ReleaseInfo {
-        val obj = JSONObject(httpGetString(LATEST_RELEASE_API))
+    private fun fetchLatestRelease(): ReleaseInfo? {
+        val obj = JSONObject(httpGetString(LATEST_RELEASE_API, allowNotFound = true))
         val version = obj.optString("tag_name").trim()
             .ifEmpty { obj.optString("name").trim() }
             .removePrefix("v")
-        val assets = obj.optJSONArray("assets")
-        val picked = if (assets == null) null else pickAsset(assets)
-        val apkName = picked?.second ?: "app-${apkFlavor()}-release.apk"
-        val apkUrl = picked?.first
-            ?: "https://github.com/$REPO/releases/download/$version/$apkName"
-        return ReleaseInfo(version, apkUrl, apkName)
-    }
-
-    /**
-     * 按设备架构挑对应的apk x86/x86_64用x86，arm32用arm7，其他(arm64等)用full
-     */
-    private fun pickAsset(assets: JSONArray): Pair<String, String>? {
-        val flavor = apkFlavor()
-        var fallback: Pair<String, String>? = null
+        val assets = obj.optJSONArray("assets") ?: return null
+        val apkName = "app-${apkFlavor()}-release.apk"
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
-            val name = asset.optString("name")
             val url = asset.optString("browser_download_url")
-            if (!name.endsWith(".apk") || url.isEmpty()) continue
-            if (name.contains("-${flavor}-")) return url to name
-            if (fallback == null) fallback = url to name
+            if (asset.optString("name") == apkName && url.isNotBlank()) return ReleaseInfo(version, url, apkName)
         }
-        return fallback
+        return null
     }
 
     private fun apkFlavor(): String {
@@ -587,7 +583,7 @@ object MeUpdater {
             .split('.', '-', '_', '+')
             .map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
 
-    private fun httpGetString(urlStr: String): String {
+    private fun httpGetString(urlStr: String, allowNotFound: Boolean = false): String {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
@@ -599,6 +595,7 @@ object MeUpdater {
         UnsafeHttps.configure(conn)
         try {
             val code = conn.responseCode
+            if (allowNotFound && code == HttpURLConnection.HTTP_NOT_FOUND) return "{}"
             if (code != HttpURLConnection.HTTP_OK) throw IOException("HTTP $code")
             return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {

@@ -241,6 +241,11 @@ internal class CameraHttpServer(
                 writeEmptyResponse(socket, 404, "Not Found")
                 return
             }
+            val cameraPrefix = if (password.isEmpty()) "" else "/$password"
+            if (path == "$cameraPrefix/sysinfo" && request.method == "GET") {
+                writeSysInfo(socket)
+                return
+            }
             if (path == "/" && request.method == "GET") {
                 writePlayerPage(socket)
                 return
@@ -267,7 +272,9 @@ internal class CameraHttpServer(
                     writeEmptyResponse(socket, 409, "Conflict")
                     return
                 }
-                audioPipeline = acquireAudioPipeline(socket)
+                // ag：带参数就开自动增益（网页上的「自动增益」勾选框，值是什么都行）
+                val autoGain = request.uri.getQueryParameters("ag").isNotEmpty()
+                audioPipeline = acquireAudioPipeline(socket, autoGain)
                 if (audioPipeline == null) {
                     writeEmptyResponse(socket, 503, "Service Unavailable")
                     return
@@ -1044,6 +1051,21 @@ internal class CameraHttpServer(
         output.flush()
     }
 
+    /** 设备状态：和小智 MCP 的 self.get_device_status 是同一份 json */
+    private fun writeSysInfo(socket: Socket) {
+        val json = MeService.me?.deviceStatusJson().orEmpty()
+        val body = (if (json.isEmpty()) "{}" else json).toByteArray(HTML_CHARSET)
+        val header = "HTTP/1.0 200 OK\r\n" +
+            "Connection: close\r\n" +
+            "Cache-Control: no-cache, no-store\r\n" +
+            "Content-Type: application/json; charset=utf-8\r\n" +
+            "Content-Length: ${body.size}\r\n\r\n"
+        val output = socket.getOutputStream()
+        output.write(header.toByteArray(HTTP_CHARSET))
+        output.write(body)
+        output.flush()
+    }
+
     private fun writeAvcCapability(socket: Socket) {
         val supported = isAvcEncoderUsable()
         val body = "{\"supported\":$supported}"
@@ -1259,18 +1281,20 @@ internal class CameraHttpServer(
         }
     }
 
-    private fun acquireAudioPipeline(socket: Socket): AacAudioPipeline? {
+    private fun acquireAudioPipeline(socket: Socket, autoGain: Boolean): AacAudioPipeline? {
         synchronized(audioSessionChangeLock) {
             if (!running.get() || !canStreamMicrophone()) return null
             if (micBlocked()) return null
             synchronized(stateLock) {
                 activeAudioPipeline?.let { pipeline ->
+                    // 管线是共用的，自动增益按最后连上来的这一路算（网页上只有一个勾选框）
+                    pipeline.autoGain = autoGain
                     audioClients.add(socket)
                     return pipeline
                 }
             }
 
-            val pipeline = AacAudioPipeline(log)
+            val pipeline = AacAudioPipeline(log, autoGain)
             if (!pipeline.start()) {
                 pipeline.stop()
                 return null
@@ -1643,6 +1667,7 @@ video,#mjpeg{display:block;width:100%;height:100%;object-fit:contain;transform-o
 <label class="mode"><input id="playVideo" type="checkbox" checked>视频</label>
 <label class="mode"><input id="forceMjpeg" type="checkbox">MJPG</label>
 <label class="mode"><input id="playAudio" type="checkbox" checked>声音</label>
+<label class="mode"><input id="autoGain" type="checkbox" checked>自动增益</label>
 </div>
 <button id="playStop" type="submit">播放</button>
 <button id="rotate" type="button" aria-label="旋转画面">旋转 0°</button>
@@ -1658,6 +1683,7 @@ const videoFrame=document.getElementById('videoFrame'),form=document.getElementB
 const playStopButton=document.getElementById('playStop'),rotateButton=document.getElementById('rotate');
 const videoStatus=document.getElementById('videoStatus'),audioStatus=document.getElementById('audioStatus');
 const playVideo=document.getElementById('playVideo'),playAudio=document.getElementById('playAudio');
+const autoGainBox=document.getElementById('autoGain');
 const forceMjpeg=document.getElementById('forceMjpeg'),resolutionSelect=document.getElementById('resolution');
 const streamUrlBox=document.getElementById('streamUrl');
 let runId=0,rotation=0,playbackActive=false,mjpegImage=null;
@@ -1834,7 +1860,7 @@ async function connectAudio(id,password){
   clearAudio();const Source=mediaSourceClass();
   if(!Source){setAudioStatus('浏览器不支持 MediaSource / ManagedMediaSource，无法播放 AAC 实时音频');return;}
   const controller=new AbortController();audioAbort=controller;const signal=controller.signal;
-  const prefix=password?encodeURIComponent(password)+'/':'',path='/'+prefix+'aac';
+  const prefix=password?encodeURIComponent(password)+'/':'',path='/'+prefix+'aac'+(autoGainBox.checked?'?ag=1':'');
   setAudioStatus('正在连接 AAC 麦克风 ...');
   try{
     const session=openMediaSource(audio,Source,signal);audioUrl=session.url;
@@ -1872,6 +1898,7 @@ form.addEventListener('submit',event=>{
     localStorage.setItem('cameraResolution',resolution===null?'0':String(resolution));
     localStorage.setItem('cameraForceMjpeg',String(forceMjpeg.checked));
     localStorage.setItem('cameraPlayVideo',String(withVideo));localStorage.setItem('cameraPlayAudio',String(withAudio));
+    localStorage.setItem('cameraAutoGain',String(autoGainBox.checked));
   }catch(error){}
   videoFrame.hidden=!withVideo;videoStatus.hidden=!withVideo;rotateButton.disabled=!withVideo;
   audio.hidden=!withAudio;audioStatus.hidden=!withAudio;setVideoStatus('');setAudioStatus('');setPlaybackState(true);
@@ -1881,11 +1908,13 @@ rotateButton.addEventListener('click',()=>{rotation=(rotation+90)%360;updateVide
 try{
   const savedPassword=localStorage.getItem('cameraPassword'),savedCamera=localStorage.getItem('cameraNumber'),savedResolution=localStorage.getItem('cameraResolution');
   const savedVideo=localStorage.getItem('cameraPlayVideo'),savedAudio=localStorage.getItem('cameraPlayAudio'),savedForce=localStorage.getItem('cameraForceMjpeg');
+  const savedAutoGain=localStorage.getItem('cameraAutoGain');
   if(savedPassword!==null)document.getElementById('password').value=savedPassword;
   if(savedCamera!==null&&/^[1-9][0-9]*$/.test(savedCamera))document.getElementById('camera').value=savedCamera;
   if(savedResolution!==null&&/^[0-9]+$/.test(savedResolution))restoreResolution=savedResolution;
   if(savedForce!==null)forceMjpeg.checked=savedForce==='true';
   if(savedVideo!==null)playVideo.checked=savedVideo==='true';if(savedAudio!==null)playAudio.checked=savedAudio==='true';
+  if(savedAutoGain!==null)autoGainBox.checked=savedAutoGain==='true';
 }catch(error){}
 forceMjpeg.addEventListener('change',fillResolutionOptions);
 document.getElementById('password').addEventListener('change',loadCameraInfo);

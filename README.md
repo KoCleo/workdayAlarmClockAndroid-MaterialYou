@@ -1,4 +1,4 @@
-# 工作咩闹钟
+# 工作咩
 <img width="240" height="240" src="https://github.com/user-attachments/assets/de4e9f0b-16ed-4e68-a8eb-b9f039b12f64" />
 
 
@@ -22,13 +22,19 @@
 你可以把文件换成你自己的程序，使用本程序作为启动器  
 需要打包release包二进制文件才会被打包进去，然后安装启动  
 ```
-adb install -r .\app\release\app-release.apk ; adb shell am start -n com.zyyme.workdayalarmclock/.MainActivity
+adb install -r .\app\release\app-release.apk ; adb shell am start -n com.ko.workdayalarmclock/com.zyyme.workdayalarmclock.MainActivity
 ```
 
 ## Android Studio 模拟器
 
 - 测试闹钟界面：运行配置选 `app`，在 **Build Variants** 中将 `:app` 设为 `x86Debug`。
 - 测试语音唤醒：另行安装 `:voicewake` 的 `debug` APK。若从 Android Studio 部署插件，在运行配置中将 **Launch** 设为 **Nothing**；插件没有启动界面，由主程序加载。`voicewake` 的 `debug` 包支持 `x86_64`，发布包的架构和最低系统版本不变。
+
+## 56.5 功能同步
+
+- 控制台菜单新增「自动更新」，默认关闭。启用后立即检查，服务运行期间定期检查 Material You 版的 GitHub Release。设备授予 Root 权限后可以自动安装，其余设备可使用菜单里的「检查更新」。
+- 小屏时钟可长按确认键或回车打开菜单。控制台新增「使用教程」。
+- IP 摄像头的 AAC 音频支持自动增益（`?ag=1`），设备状态新增 CPU 信息。小智通过 `/ai` 唤醒时会播放提示音，语音唤醒插件更新为 1.3。
 
 ## 56.2 功能同步
 

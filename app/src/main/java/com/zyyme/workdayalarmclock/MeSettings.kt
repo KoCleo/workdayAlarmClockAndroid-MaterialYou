@@ -14,6 +14,7 @@ import org.json.JSONObject
 object MeSettings {
     private const val PREFS_NAME = "me_settings"
 
+    const val KEY_AUTO_UPDATE = "auto_update"
     const val KEY_START_ON_BOOT = "start_on_boot"
     private const val LEGACY_KEY_DISABLE = "disable"
     const val KEY_NO_SCREEN = "no_screen"
@@ -94,7 +95,7 @@ object MeSettings {
 
     // 每次增加设置项目，都需要维护下面这几个类型KEYS
     private val BOOLEAN_KEYS = setOf(
-        KEY_START_ON_BOOT, KEY_NO_SCREEN, KEY_CLOCK, KEY_DESK_CLOCK, LEGACY_KEY_HIDE_SECONDS, KEY_T24,
+        KEY_START_ON_BOOT, KEY_AUTO_UPDATE, KEY_NO_SCREEN, KEY_CLOCK, KEY_DESK_CLOCK, LEGACY_KEY_HIDE_SECONDS, KEY_T24,
         KEY_WHITE, KEY_LYRICS, KEY_LANDSCAPE, KEY_VERTICAL, KEY_ROUND, KEY_BADGE_MODE,
         KEY_AP, KEY_AUTO_BACK_CLOCK, KEY_NOTIFICATION_FORWARD_SCREEN_OFF_ONLY,
         KEY_CAMERA_SERVER, KEY_COMPUTER_SPEAKER, KEY_CAMERA_AUTO_BRIGHTNESS,

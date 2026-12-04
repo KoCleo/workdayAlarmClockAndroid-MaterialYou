@@ -198,7 +198,7 @@ class MeMediaPlaybackManager(
         }
 
         val metadataBuilder = MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title ?: "工作咩闹钟")
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title ?: context.getString(R.string.app_name))
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist ?: "咩咩")
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, duration) // 使用从 Service 获取的时长
 
@@ -207,7 +207,7 @@ class MeMediaPlaybackManager(
         }
 
         mediaSession?.setMetadata(metadataBuilder.build())
-        lastTitle = title ?: "工作咩闹钟"
+        lastTitle = title ?: context.getString(R.string.app_name)
         print2LogView("MediaMetadata updated. Title: $title, Artist: $artist, Duration: $duration")
     }
 

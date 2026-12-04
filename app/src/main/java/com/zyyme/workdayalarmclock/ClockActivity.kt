@@ -58,6 +58,7 @@ import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
 import com.zyyme.workdayalarmclock.camera.FramebufferBitmapReaper
 import com.zyyme.workdayalarmclock.camera.FramebufferFrameRenderer
 import com.zyyme.workdayalarmclock.camera.FramebufferVideoRenderer
+import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
 
@@ -380,6 +381,10 @@ class ClockActivity : ScreenShapeActivity() {
     }
 
     override fun onStop() {
+        confirmKey = KeyEvent.KEYCODE_UNKNOWN
+        confirmClickGate.reset()
+        timeHandler.removeCallbacks(confirmLongPress)
+        timeHandler.removeCallbacks(confirmSingle)
         isActivityStarted = false
         runnable?.let { timeHandler.removeCallbacks(it) }
         if (::playerOverlay.isInitialized) TransitionManager.endTransitions(playerOverlay)
@@ -1511,7 +1516,51 @@ class ClockActivity : ScreenShapeActivity() {
         super.onDestroy()
     }
 
+    private val confirmClickGate = DoubleClickGate()
+    private var confirmKey = KeyEvent.KEYCODE_UNKNOWN
+    private val confirmSingle = Runnable {
+        if (confirmClickGate.consumeSingle()) MeService.me?.keyHandleAction(KeyEvent.KEYCODE_DPAD_CENTER)
+    }
+    private val confirmLongPress = Runnable {
+        confirmKey = KeyEvent.KEYCODE_UNKNOWN
+        confirmClickGate.reset()
+        openClockMenu()
+    }
+
+    private fun handleClockConfirm(event: KeyEvent): Boolean {
+        val aiEnabled = MeSettings.xiaozhiEnabled
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
+                timeHandler.removeCallbacks(confirmSingle)
+                if (confirmClickGate.onDown(event.eventTime, aiEnabled) == DoubleClickGate.DownResult.DOUBLE) {
+                    XiaozhiAssistant.start()
+                } else {
+                    confirmKey = event.keyCode
+                    timeHandler.postDelayed(confirmLongPress, 900L)
+                }
+            }
+            KeyEvent.ACTION_UP -> if (confirmKey == event.keyCode) {
+                confirmKey = KeyEvent.KEYCODE_UNKNOWN
+                timeHandler.removeCallbacks(confirmLongPress)
+                if (!event.isCanceled) {
+                    when (confirmClickGate.onUp(event.eventTime, aiEnabled, false)) {
+                        DoubleClickGate.UpResult.IMMEDIATE -> MeService.me?.keyHandleAction(KeyEvent.KEYCODE_DPAD_CENTER)
+                        DoubleClickGate.UpResult.DEFER -> timeHandler.postDelayed(confirmSingle, 300L)
+                        DoubleClickGate.UpResult.IGNORE -> Unit
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     override fun dispatchKeyEvent(keyEvent: KeyEvent?): Boolean {
+        if (keyEvent != null && (keyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyEvent.keyCode == KeyEvent.KEYCODE_ENTER) && !KeyBindings.capturing &&
+            (confirmKey != KeyEvent.KEYCODE_UNKNOWN || KeyBindings.actionOf(keyEvent.keyCode) == null) &&
+            (confirmKey != KeyEvent.KEYCODE_UNKNOWN || playerOverlay.visibility != View.VISIBLE)) {
+            return handleClockConfirm(keyEvent)
+        }
         when (keyEvent?.action) {
             KeyEvent.ACTION_DOWN -> {
                 if (MeService.me?.keyHandle(keyEvent.keyCode, true, keyEvent.repeatCount) == true) {
