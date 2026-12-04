@@ -1595,7 +1595,6 @@ class DeskActivity : ScreenShapeActivity() {
         val buttonInk = if (light) dark else bright
         // Inline controls sit directly on the wallpaper; only the alarm keeps its own button surface.
         ViewCompat.setBackground(playerPanel, null)
-        echoView.setShadowLayer(if (light) dp(2).toFloat() else 0f, 0f, dp(1).toFloat(), 0xB0000000.toInt())
         listOf(echoView, positionView, durationView).forEach { it.setTextColor(onSurface) }
         listOf(prevButton, nextButton).forEach {
             it.styleIcon(Color.TRANSPARENT, onSurface)

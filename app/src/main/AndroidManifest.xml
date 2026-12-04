@@ -211,7 +211,7 @@
             android:theme="@android:style/Theme.NoDisplay" />
 
         <activity-alias
-            android:name=".HomeLauncherAlias"
+            android:name="${applicationId}.HomeLauncherAlias"
             android:targetActivity=".HomeLauncherActivity"
             android:enabled="false"
             android:exported="true"

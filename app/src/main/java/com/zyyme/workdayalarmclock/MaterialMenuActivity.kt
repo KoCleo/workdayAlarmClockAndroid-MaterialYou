@@ -287,6 +287,9 @@ class MaterialMenuActivity : ScreenShapeActivity() {
                     MeSettings.setEnabled(this, key, toggle.isChecked)
                     describeToggle()
                     if (key == MeSettings.KEY_CLOCK) refreshDeskClockAvailability?.invoke()
+                    if (key == MeSettings.KEY_AUTO_UPDATE && toggle.isChecked) {
+                        MeUpdater.autoSilentUpdate(this, checkNow = true)
+                    }
                 } else row.setOnClickListener { select(entry) }
             } else {
                 row.addView(AppCompatImageView(this).apply {

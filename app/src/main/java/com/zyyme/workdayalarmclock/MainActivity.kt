@@ -78,6 +78,7 @@ class MainActivity : ScreenShapeActivity() {
         private const val MENU_STOP_PLAYBACK = 20
         private const val MENU_PREVIOUS_TRACK = 21
         private const val MENU_NEXT_TRACK = 22
+        private const val OPEN_HELP = 24
         private const val MENU_SETTING_START = 100
         private const val REQUEST_MEDIA_SERVER_PERMISSIONS = 102
         private const val REQUEST_AMBIENT_CAMERA_PERMISSION = 103
@@ -570,7 +571,12 @@ class MainActivity : ScreenShapeActivity() {
                 detail = "使用摄像头采集环境光并自动调整亮度。"),
             MaterialMenuEntry(CONFIG_XIAOZHI, network, "小智 AI", detail = if (MeSettings.xiaozhiEnabled) "已开启" else "已关闭"),
         )
-        if (MeUpdater.hasUpdate) rows += MaterialMenuEntry(MENU_CHECK_UPDATE, maintenance, "立即更新")
+        rows += MaterialMenuEntry(0, maintenance, "自动更新",
+            detail = "开启后自动检查本版本的更新，获得 Root 授权后可自动安装。",
+            checked = MeSettings.isEnabled(this, MeSettings.KEY_AUTO_UPDATE), settingKey = MeSettings.KEY_AUTO_UPDATE)
+        rows += MaterialMenuEntry(MENU_CHECK_UPDATE, maintenance,
+            if (MeUpdater.hasUpdate) "立即更新" else "检查更新")
+        rows += MaterialMenuEntry(OPEN_HELP, maintenance, "使用教程")
         rows += MaterialMenuEntry(OPEN_DEVELOPER_OPTIONS, maintenance, "开发者选项")
         rows += MaterialMenuEntry(MENU_EXIT, maintenance, "退出${getString(R.string.app_name)}")
         MaterialMenuActivity.open(this, "控制台菜单", rows)
@@ -586,6 +592,9 @@ class MainActivity : ScreenShapeActivity() {
         when (data?.getIntExtra(MaterialMenuActivity.ACTION, 0)) {
             MENU_EXIT -> exitApp()
             MENU_CHECK_UPDATE -> MeUpdater.checkAndUpdate(this)
+            OPEN_HELP -> startActivity(Intent(this, WebActivity::class.java).apply {
+                putExtra(WebActivity.EXTRA_URL, "https://code.zyyme.com/zanjie1999/workdayAlarmClockAndroid#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D")
+            })
             OPEN_WEB -> startActivity(Intent(this, WebActivity::class.java))
             OPEN_CLOCK -> startActivity(Intent(this, ClockActivity::class.java))
             OPEN_DESK -> startActivity(Intent(this, DeskActivity::class.java))
@@ -706,7 +715,7 @@ class MainActivity : ScreenShapeActivity() {
 
     private fun openAccessibilitySettings() {
         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        Toast.makeText(this, "请开启工作咩闹钟辅助功能", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, "请开启${getString(R.string.app_name)}辅助功能", Toast.LENGTH_LONG).show()
     }
 
     private fun toggleCameraServer(currentlyChecked: Boolean) {
