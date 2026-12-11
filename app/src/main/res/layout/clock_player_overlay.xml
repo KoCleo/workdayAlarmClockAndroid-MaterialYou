@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+xmlns:app="http://schemas.android.com/apk/res-auto"
+android:id="@+id/player_overlay" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:visibility="gone">
+    <View android:id="@+id/overlay_scrim" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:importantForAccessibility="no" />
+    <LinearLayout android:id="@+id/player_panel" android:layout_width="224dp" android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:orientation="vertical" android:gravity="center_horizontal"
+        android:paddingLeft="16dp" android:paddingRight="16dp" android:paddingTop="8dp" android:paddingBottom="6dp">
+        <TextView android:id="@+id/tv_song_name" android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="30dp"
+            android:gravity="center" android:ellipsize="end" android:singleLine="true" android:textAppearance="?attr/textAppearanceTitleMedium" android:textSize="20sp" />
+        <LinearLayout android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_marginTop="4dp" android:gravity="center">
+    <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/btn_prev"
+        android:layout_width="48dp" android:layout_height="48dp" android:scaleType="centerInside"
+        android:contentDescription="上一首" app:srcCompat="@drawable/console_round_skip_previous"  />
+    <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/btn_play"
+        android:layout_width="56dp" android:layout_height="56dp" android:scaleType="centerInside"
+        android:contentDescription="播放" app:srcCompat="@drawable/console_round_play_arrow"  />
+    <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/btn_next"
+        android:layout_width="48dp" android:layout_height="48dp" android:scaleType="centerInside"
+        android:contentDescription="下一首" app:srcCompat="@drawable/console_round_skip_next"  />
+        </LinearLayout>
+        <com.zyyme.workdayalarmclock.WaveSeekBar android:id="@+id/sb_music_progress"
+            android:layout_width="match_parent" android:layout_height="28dp" android:layout_marginTop="7dp" android:layout_marginLeft="4dp" android:layout_marginRight="4dp" android:paddingLeft="8dp"
+            android:paddingRight="8dp" android:contentDescription="播放进度" android:visibility="gone" />
+        <LinearLayout android:id="@+id/clock_seek_times" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:visibility="gone">
+            <TextView android:id="@+id/tv_music_position" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:textAppearance="?attr/textAppearanceLabelSmall" />
+            <TextView android:id="@+id/tv_music_duration" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:textAppearance="?attr/textAppearanceLabelSmall" />
+        </LinearLayout>
+    </LinearLayout>
+    <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/clock_exit"
+        android:layout_width="48dp" android:layout_height="48dp" android:scaleType="centerInside"
+        android:contentDescription="返回控制台" app:srcCompat="@drawable/clock_back_rounded" android:layout_gravity="top|start" android:layout_marginTop="8dp"
+        android:layout_marginLeft="@dimen/clock_corner_button_inset"
+        android:layout_marginRight="@dimen/clock_corner_button_inset" />
+    <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/clock_stop"
+        android:layout_width="48dp" android:layout_height="48dp" android:scaleType="centerInside"
+        android:contentDescription="@string/clock_stop_playback" app:srcCompat="@drawable/ui_stop" android:layout_gravity="top|end" android:layout_marginTop="8dp"
+        android:layout_marginLeft="@dimen/clock_corner_button_inset"
+        android:layout_marginRight="@dimen/clock_corner_button_inset" />
+</FrameLayout>

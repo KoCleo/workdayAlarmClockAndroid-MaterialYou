@@ -1,9 +1,6 @@
 package com.zyyme.workdayalarmclock
 
-import android.app.Activity
-import android.content.Intent
 import android.content.res.ColorStateList
-import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
@@ -17,47 +14,29 @@ import androidx.core.view.ViewCompat
 import androidx.core.widget.TextViewCompat
 import com.google.android.material.R.attr
 import com.google.android.material.R.style
-import com.google.android.material.color.DynamicColors
 
 internal data class MaterialMenuEntry(val id: Int, val group: String, val title: String,
     val detail: String? = null, val checked: Boolean? = null, val settingKey: String? = null,
     val enabled: Boolean = true)
 
-/** An in-task settings page shared by the console and both clock modes. */
-class MaterialMenuActivity : ScreenShapeActivity() {
-    companion object {
-        internal const val REQUEST = 180
-        internal const val ACTION = "action"
-        private const val ENTRIES = "menu_entries"
-        private const val TITLE = "menu_title"
-        private const val LIGHT = "menu_light"
-
-        internal fun open(host: Activity, title: String, entries: List<MaterialMenuEntry>, light: Boolean = false) {
-            host.startActivityForResult(Intent(host, MaterialMenuActivity::class.java)
-                .putExtra(TITLE, title).putExtra(LIGHT, light)
-                .putParcelableArrayListExtra(ENTRIES, ArrayList(entries.map { entry ->
-                    Bundle().apply {
-                        putInt(ACTION, entry.id)
-                        putString("group", entry.group)
-                        putString("label", entry.title)
-                        putString("detail", entry.detail)
-                        entry.checked?.let { putBoolean("checked", it) }
-                        putString("key", entry.settingKey)
-                        putBoolean("enabled", entry.enabled)
-                    }
-                })), REQUEST)
-        }
-    }
-
+internal class MaterialMenuPage(private val host: ScreenShapeActivity, private val pageTitle: String,
+    private val onClose: () -> Unit, private val onAction: (Int) -> Unit,
+    private val showScreenMode: Boolean = false) {
     private lateinit var modeDetail: TextView
     private lateinit var toolbar: LinearLayout
     private lateinit var menuTitle: TextView
     private lateinit var scroll: ScrollView
+    private lateinit var list: LinearLayout
+    private val rowRefreshers = mutableListOf<(MaterialMenuEntry) -> Unit>()
+    var scrollY: Int
+        get() = scroll.scrollY
+        set(value) { scroll.post { scroll.scrollTo(0, value) } }
+    val view = buildView()
     private lateinit var viewportRows: ScreenViewportRows
 
-    override fun onScreenOutlineChanged() {
-        if (!::viewportRows.isInitialized) return
-        modeDetail.text = displayModeDetail()
+    fun onScreenOutlineChanged() = with(host) {
+        if (!::viewportRows.isInitialized) return@with
+        if (::modeDetail.isInitialized) modeDetail.text = displayModeDetail()
         fitMenuTitle()
         val lp = scroll.layoutParams as LinearLayout.LayoutParams
         val line = screenShape.listEndInset(dp(52))
@@ -68,7 +47,7 @@ class MaterialMenuActivity : ScreenShapeActivity() {
         viewportRows.schedule()
     }
 
-    private fun fitMenuTitle() {
+    private fun fitMenuTitle() = with(host) {
         val shape = screenShape.geometry
         val compact = shape.mode == ScreenMode.ROUND ||
             (shape.mode == ScreenMode.FLAT && shape.width < dp(420))
@@ -79,17 +58,19 @@ class MaterialMenuActivity : ScreenShapeActivity() {
         if (!shape.curved) toolbar.setSafePadding(dp(8), 0, dp(12), 0)
     }
 
-    private fun displayModeDetail(): String = ScreenMode.read(this).label
+    private fun displayModeDetail(): String = ScreenMode.read(host).label
 
-    private fun showDisplayModes() {
-        val modes = ScreenMode.values()
+    private fun showDisplayModes() = with(host) {
+        val modes = arrayOf(ScreenMode.SQUARE, ScreenMode.ROUND)
         val labels = modes.map { it.label }.toTypedArray()
-        val builder = com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
-        // The standard dialog title leaves less than three full radio rows on short watch screens.
+        val builder = workdayDialog(this)
+        // Keep both choices in view on short watch screens.
         if (screenShape.geometry.height in 1 until dp(320)) {
             builder.setCustomTitle(TextView(this).apply {
                 text = "显示模式"
-                TextViewCompat.setTextAppearance(this, R.style.TextAppearance_Workday_CompactTitle)
+                TextViewCompat.setTextAppearance(this, dialogTitleAppearance(context))
+                setTextColor(colorRole(attr.colorOnSurface))
+                ViewCompat.setAccessibilityHeading(this, true)
                 gravity = Gravity.CENTER_VERTICAL
                 minHeight = dp(40)
                 setPadding(dp(24), 0, dp(24), 0)
@@ -103,14 +84,10 @@ class MaterialMenuActivity : ScreenShapeActivity() {
         }.show()
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        if (intent.getBooleanExtra(LIGHT, false)) setTheme(R.style.Theme_Workday_Material_Light)
-        super.onCreate(savedInstanceState)
-        DynamicColors.applyToActivityIfAvailable(this)
+    private fun buildView(): View = with(host) {
         val surface = colorRole(attr.colorSurface)
         val onSurface = colorRole(attr.colorOnSurface)
         val onVariant = colorRole(attr.colorOnSurfaceVariant)
-        val primary = colorRole(attr.colorPrimary)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(surface)
@@ -124,10 +101,10 @@ class MaterialMenuActivity : ScreenShapeActivity() {
                 setImageResource(R.drawable.ui_back)
                 contentDescription = "返回"
                 styleIcon(android.graphics.Color.TRANSPARENT, onSurface, inset = 4)
-                setOnClickListener { finish() }
+                setOnClickListener { onClose() }
             }, LinearLayout.LayoutParams(dp(48), -1))
             menuTitle = TextView(context).apply {
-                text = intent.getStringExtra(TITLE).orEmpty()
+                text = pageTitle
                 TextViewCompat.setTextAppearance(this, R.style.TextAppearance_Workday_CompactTitle)
                 setTextColor(onSurface)
                 gravity = Gravity.CENTER_VERTICAL
@@ -148,7 +125,7 @@ class MaterialMenuActivity : ScreenShapeActivity() {
             isFillViewport = true
             isVerticalScrollBarEnabled = false
         }
-        val list = LinearLayout(this).apply {
+        list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(5), 0, dp(12))
         }
@@ -156,9 +133,7 @@ class MaterialMenuActivity : ScreenShapeActivity() {
             addView(list, FrameLayout.LayoutParams(-1, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         })
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
-        setContentView(root)
-        val modeRow = LinearLayout(this).apply {
+        val modeRow = if (showScreenMode) LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(6), dp(16), dp(6))
             minimumHeight = dp(48)
@@ -176,8 +151,8 @@ class MaterialMenuActivity : ScreenShapeActivity() {
             isFocusable = true
             styleFullWidthListRow(onSurface)
             setOnClickListener { showDisplayModes() }
-        }
-        list.addView(modeRow, LinearLayout.LayoutParams(-1, -2))
+        } else null
+        modeRow?.let { list.addView(it, LinearLayout.LayoutParams(-1, -2)) }
         viewportRows = ScreenViewportRows(screenShape, scroll, list) { row, left, right ->
             if (row is LinearLayout && row.orientation == LinearLayout.HORIZONTAL && row.childCount == 2) {
                 val labels = row.getChildAt(0)
@@ -190,7 +165,7 @@ class MaterialMenuActivity : ScreenShapeActivity() {
                 labels.scaleX = scale
                 labels.scaleY = scale
                 labels.alpha = ((available - dp(24)) / dp(56).coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-            } else if (row === modeRow) {
+            } else if (modeRow != null && row === modeRow) {
                 // Only move the labels on curved displays; the focused background stays full width.
                 val scale = ((row.width - left - right).toFloat() / row.width.coerceAtLeast(1)).coerceIn(.4f, 1f)
                 for (i in 0 until modeRow.childCount) {
@@ -210,12 +185,30 @@ class MaterialMenuActivity : ScreenShapeActivity() {
                 row.alpha = if (available >= dp(64)) 1f else (available / dp(64).toFloat()).coerceIn(0f, 1f)
             }
         }
-        scroll.viewTreeObserver.addOnScrollChangedListener { viewportRows.schedule() }
+        val scrollListener = android.view.ViewTreeObserver.OnScrollChangedListener { viewportRows.schedule() }
+        scroll.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) {
+                view.viewTreeObserver.addOnScrollChangedListener(scrollListener)
+                onScreenOutlineChanged()
+            }
+            override fun onViewDetachedFromWindow(view: View) {
+                view.viewTreeObserver.removeOnScrollChangedListener(scrollListener)
+            }
+        })
         list.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> viewportRows.schedule() }
-        var refreshDeskClockAvailability: (() -> Unit)? = null
+        root
+    }
+
+    private fun bind(entries: List<MaterialMenuEntry>) = with(host) {
+        val onSurface = colorRole(attr.colorOnSurface)
+        val onVariant = colorRole(attr.colorOnSurfaceVariant)
+        val primary = colorRole(attr.colorPrimary)
+        val permanentRows = if (showScreenMode) 1 else 0
+        if (list.childCount > permanentRows) list.removeViews(permanentRows, list.childCount - permanentRows)
+        rowRefreshers.clear()
         var group: String? = null
-        for (entry in intent.getParcelableArrayListExtra<Bundle>(ENTRIES).orEmpty()) {
-            val section = entry.getString("group")
+        for (entry in entries) {
+            val section = entry.group
             if (section != group) {
                 if (group != null) list.addView(View(this).apply {
                     setBackgroundColor(colorRole(attr.colorSurfaceVariant))
@@ -230,8 +223,8 @@ class MaterialMenuActivity : ScreenShapeActivity() {
                     ViewCompat.setAccessibilityHeading(this, true)
                 })
             }
-            val key = entry.getString("key")
-            val hasCheck = entry.containsKey("checked")
+            val key = entry.settingKey
+            val hasCheck = entry.checked != null
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 minimumHeight = dp(56)
@@ -241,56 +234,35 @@ class MaterialMenuActivity : ScreenShapeActivity() {
             }
             val labels = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             labels.addView(TextView(this).apply {
-                text = entry.getString("label")
+                text = entry.title
                 TextViewCompat.setTextAppearance(this, style.TextAppearance_Material3_BodyLarge)
                 setTextColor(onSurface)
             })
-            entry.getString("detail")?.let { detail ->
-                labels.addView(TextView(this).apply {
-                    text = detail
-                    maxWidth = dp(360)
-                    TextViewCompat.setTextAppearance(this, style.TextAppearance_Material3_BodySmall)
-                    setTextColor(onVariant)
-                })
+            val detail = TextView(this).apply {
+                TextViewCompat.setTextAppearance(this, style.TextAppearance_Material3_BodySmall)
+                setTextColor(onVariant)
             }
+            labels.addView(detail)
             row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+            var toggleView: com.google.android.material.materialswitch.MaterialSwitch? = null
             if (hasCheck) {
                 val toggle = com.google.android.material.materialswitch.MaterialSwitch(this).apply {
-                    isChecked = if (key != null) MeSettings.isEnabled(context, key, entry.getBoolean("checked"))
-                        else entry.getBoolean("checked")
                     isClickable = false
                     isFocusable = false
                     ViewCompat.setImportantForAccessibility(this, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_NO)
                 }
+                toggleView = toggle
                 row.addView(toggle, LinearLayout.LayoutParams(-2, -2).apply {
                     androidx.core.view.MarginLayoutParamsCompat.setMarginStart(this, dp(16))
                 })
-                fun describeToggle() {
-                    row.contentDescription = listOfNotNull(entry.getString("label"), entry.getString("detail"),
-                        if (toggle.isChecked) "开" else "关").joinToString("，")
-                }
-                describeToggle()
-                if (key == MeSettings.KEY_DESK_CLOCK) {
-                    refreshDeskClockAvailability = {
-                        val available = MeSettings.isEnabled(this, MeSettings.KEY_CLOCK)
-                        row.isEnabled = available
-                        row.isFocusable = available
-                        row.isClickable = available
-                        toggle.isEnabled = available
-                        labels.alpha = if (available) 1f else .38f
-                        describeToggle()
-                        if (!available) row.contentDescription = "${row.contentDescription}，请先开启时钟模式"
-                    }
-                }
                 if (key != null) row.setOnClickListener {
-                    toggle.isChecked = !toggle.isChecked
-                    MeSettings.setEnabled(this, key, toggle.isChecked)
-                    describeToggle()
-                    if (key == MeSettings.KEY_CLOCK) refreshDeskClockAvailability?.invoke()
-                    if (key == MeSettings.KEY_AUTO_UPDATE && toggle.isChecked) {
+                    val checked = !toggle.isChecked
+                    MeSettings.setEnabled(this, key, checked)
+                    refreshRow(entry.copy(checked = checked))
+                    if (key == MeSettings.KEY_AUTO_UPDATE && checked) {
                         MeUpdater.autoSilentUpdate(this, checkNow = true)
                     }
-                } else row.setOnClickListener { select(entry) }
+                } else row.setOnClickListener { onAction(entry.id) }
             } else {
                 row.addView(AppCompatImageView(this).apply {
                     setImageResource(R.drawable.ui_chevron)
@@ -298,22 +270,50 @@ class MaterialMenuActivity : ScreenShapeActivity() {
                     ViewCompat.setImportantForAccessibility(this, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_NO)
                     if (android.os.Build.VERSION.SDK_INT >= 17 && resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL) scaleX = -1f
                 }, LinearLayout.LayoutParams(dp(24), dp(24)))
-                row.setOnClickListener { select(entry) }
+                row.setOnClickListener { onAction(entry.id) }
             }
-            if (!entry.getBoolean("enabled", true)) {
-                row.isEnabled = false
-                row.isFocusable = false
-                row.setOnClickListener(null)
-                row.isClickable = false
-                row.alpha = .38f
+            val update: (MaterialMenuEntry) -> Unit = { current ->
+                (labels.getChildAt(0) as TextView).text = current.title
+                detail.text = current.detail
+                detail.visibility = if (current.detail == null) View.GONE else View.VISIBLE
+                row.isEnabled = current.enabled
+                row.isFocusable = current.enabled
+                row.isClickable = current.enabled
+                row.alpha = if (current.enabled) 1f else .38f
+                toggleView?.let { toggle ->
+                    val checked = current.checked ?: false
+                    toggle.isChecked = if (key != null) MeSettings.isEnabled(host, key, checked) else checked
+                    toggle.isEnabled = current.enabled
+                    row.contentDescription = listOfNotNull(current.title, current.detail,
+                        if (toggle.isChecked) "开" else "关").joinToString("，")
+                }
             }
+            rowRefreshers.add(update)
+            update(entry)
             list.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
-        refreshDeskClockAvailability?.invoke()
     }
 
-    private fun select(entry: Bundle) {
-        setResult(RESULT_OK, Intent().putExtra(ACTION, entry.getInt(ACTION)))
-        finish()
+    private var lastEntries = emptyList<MaterialMenuEntry>()
+
+    private fun refreshRow(entry: MaterialMenuEntry) {
+        lastEntries.indexOfFirst { it.id == entry.id && it.settingKey == entry.settingKey }
+            .takeIf { it >= 0 }?.let { rowRefreshers[it](entry) }
+    }
+
+    fun updateEntries(entries: List<MaterialMenuEntry>) {
+        if (entries.size != lastEntries.size || entries.indices.any { index ->
+                val next = entries[index]
+                val old = lastEntries[index]
+                next.id != old.id || next.group != old.group || next.settingKey != old.settingKey ||
+                    (next.checked == null) != (old.checked == null)
+            }) {
+            val position = scrollY
+            bind(entries)
+            scrollY = position
+        } else {
+            entries.forEachIndexed { index, entry -> rowRefreshers[index](entry) }
+        }
+        lastEntries = entries
     }
 }

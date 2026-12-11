@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Animatable
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.media.AudioManager
@@ -22,8 +23,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.support.v4.media.session.MediaSessionCompat
 import android.util.Log
 import android.util.TypedValue
@@ -37,23 +36,14 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
-import androidx.transition.ChangeBounds
-import androidx.transition.Fade
-import androidx.transition.TransitionManager
-import androidx.transition.TransitionSet
-import androidx.core.view.ViewCompat
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.core.content.ContextCompat
 import androidx.core.content.res.ResourcesCompat
 import com.google.android.material.R.attr
 import com.google.android.material.color.DynamicColors
-import com.zyyme.workdayalarmclock.applist.AppListActivity
 import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
 import com.zyyme.workdayalarmclock.camera.FramebufferBitmapReaper
 import com.zyyme.workdayalarmclock.camera.FramebufferFrameRenderer
@@ -63,7 +53,6 @@ import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
 
 import java.io.File
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,13 +67,7 @@ class ClockActivity : ScreenShapeActivity() {
 
         private const val HOUR_MILLIS = 60L * 60L * 1000L
 
-        private const val REQUEST_PICK_WALLPAPER = 201
-        private const val REQUEST_CROP_WALLPAPER = 202
 
-        /** 播放器遮罩无操作自动收起 */
-        private const val TOP_ACTION_CIRCLE_INSET_DP = 5
-        private const val PORTRAIT_TOP_ACTION_INSET_DP = 12
-        private const val OVERLAY_AUTO_HIDE_MILLIS = 10_000L
 
     }
 
@@ -121,27 +104,16 @@ class ClockActivity : ScreenShapeActivity() {
 
     private var isRoundScreen = false
 
-    private var isUserSeeking = false
-
-    // 播放器遮罩
-    private lateinit var playerOverlay: FrameLayout
-    private var playerExitAnimation: android.animation.ValueAnimator? = null
-    private lateinit var playerPanel: LinearLayout
-    private lateinit var tvSongName: TextView
-    private lateinit var playButton: ImageView
-    /** 时间层和播放器共用这一个计时器，超时一起收 */
-    private val overlayAutoHideRunnable = Runnable { hideTransientUi() }
+    private lateinit var playbackOverlay: ClockPlayerOverlay
 
     private var badgeMode = false
     private var badgeLightInk = true
     private var badgeToneGeneration = 0
 
-    private var screenReverseFlag = false
 
     private var contentWidth = 0
     private var contentHeight = 0
 
-    private var pendingWallpaperUri: Uri? = null
 
     private lateinit var wallpaperView: ImageView
     private lateinit var wallpaperVideoView: CenterCropVideoSurfaceView
@@ -156,10 +128,7 @@ class ClockActivity : ScreenShapeActivity() {
     private var framebufferBitmap: Bitmap? = null
     private var framebufferVideoView: FramebufferVideoSurfaceView? = null
     private var framebufferVideoContainer: FrameLayout? = null
-    private val autoWallpaperDirectory = File("/sdcard/zyymeWallpaper")
-    private var autoWallpaperFiles = emptyList<File>()
-    private var autoWallpaperIndex = -1
-    private var currentAutoWallpaper: File? = null
+    private val wallpaperQueue = ClockWallpaperQueue.forStyle(ClockStyle.FOREST)
     private val hourlyWallpaperRunnable = object : Runnable {
         override fun run() {
             if (isActivityStarted && isScreenInteractive()) {
@@ -264,50 +233,15 @@ class ClockActivity : ScreenShapeActivity() {
         listOf(tvTime, tvMinutes, tvColon).forEach { it.typeface = clockFont }
 
         // 播放器浮层、菜单和全屏手势
-        setupPlayerOverlay()
+        playbackOverlay = ClockPlayerOverlay(this, findViewById(R.id.player_overlay),
+            alignPortraitEdges = ::isPortraitWindow, useWidePortraitCard = { isVerticalLayout },
+            onExit = { leaveClock(toConsole = true) }, onVisibilityChanged = ::updateBadgeChrome)
         setupClockGestures()
         // 亮/暗色按存下来的设置自己上色，跟主题的夜间模式解耦
         applyClockThemeColors()
         // 初次进入时应用保持亮屏设置
         if (MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON)) {
             applyKeepScreenOn(true)
-        }
-
-        val musicSeekBar = findViewById<SeekBar>(R.id.sb_music_progress)
-        val tvMusicPosition = findViewById<TextView>(R.id.tv_music_position)
-        val tvMusicDuration = findViewById<TextView>(R.id.tv_music_duration)
-        musicSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    tvMusicPosition.text = formatMusicTime(progress)
-                }
-            }
-
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                isUserSeeking = true
-                timeHandler.removeCallbacks(overlayAutoHideRunnable)
-            }
-
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                seekMusicTo(seekBar?.progress ?: 0)
-                isUserSeeking = false
-                scheduleOverlayAutoHide()
-            }
-        })
-        musicSeekBar.setOnKeyListener { _, keyCode, event ->
-            if (event.action == KeyEvent.ACTION_DOWN && (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                isUserSeeking = true
-                timeHandler.removeCallbacks(overlayAutoHideRunnable)
-                tvMusicPosition.text = formatMusicTime(musicSeekBar.progress)
-                false
-            } else if (event.action == KeyEvent.ACTION_UP && (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
-                seekMusicTo(musicSeekBar.progress)
-                isUserSeeking = false
-                scheduleOverlayAutoHide()
-                true
-            } else {
-                false
-            }
         }
 
         applyClockTimeFormat()
@@ -343,9 +277,7 @@ class ClockActivity : ScreenShapeActivity() {
                 val service = MeService.me
                 val millis = service?.getPlaybackPosition()
                 val duration = service?.getPlaybackDuration() ?: 0
-                updateMusicProgress(musicSeekBar, tvMusicPosition, tvMusicDuration, millis, duration)
                 circularMusicProgress.setProgress(millis, duration)
-                if (playerOverlay.visibility == View.VISIBLE) updatePlayerOverlay()
                 val lyric = lyricsBarText(millis)
                 setTextIfChanged(tvTop, lyric)
                 updateLyricVisibility(tvTop)
@@ -354,7 +286,7 @@ class ClockActivity : ScreenShapeActivity() {
                     tvDate.visibility = if (showSeconds && !badgeMode) View.VISIBLE else View.INVISIBLE
                 }
                 if (showLyrics && millis != null && service?.hasLyrics() == true &&
-                    playerOverlay.visibility != View.VISIBLE) {
+                    !playbackOverlay.isVisible) {
                     timeHandler.postDelayed(this, 250)
                 } else {
                     timeHandler.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)
@@ -375,6 +307,7 @@ class ClockActivity : ScreenShapeActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        (wallpaperView.drawable as? Animatable)?.start()
         runnable?.let { timeHandler.post(it) }
         startVideoWallpaper()
         FramebufferFrameRenderer.requestLatestFrame()
@@ -386,8 +319,9 @@ class ClockActivity : ScreenShapeActivity() {
         timeHandler.removeCallbacks(confirmLongPress)
         timeHandler.removeCallbacks(confirmSingle)
         isActivityStarted = false
+        (wallpaperView.drawable as? Animatable)?.stop()
         runnable?.let { timeHandler.removeCallbacks(it) }
-        if (::playerOverlay.isInitialized) TransitionManager.endTransitions(playerOverlay)
+        if (::playbackOverlay.isInitialized) playbackOverlay.dismissImmediately()
         releaseWallpaperPlayer()
         super.onStop()
     }
@@ -408,6 +342,13 @@ class ClockActivity : ScreenShapeActivity() {
             recreate()
             return
         }
+        val manualOrientation = MeSettings.getInt(this, ClockStyleSettingsActivity.CLOCK_ORIENTATION,
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+        if (!MeSettings.isEnabled(this, MeSettings.KEY_LANDSCAPE) &&
+            manualOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED && requestedOrientation != manualOrientation) {
+            requestedOrientation = manualOrientation
+        }
+        onScreenOutlineChanged()
         applyClockTimeFormat()
         applyKeepScreenOn(MeSettings.isEnabled(this, MeSettings.KEY_DESK_KEEP_SCREEN_ON))
         val newBadgeMode = MeSettings.isEnabled(this, MeSettings.KEY_BADGE_MODE)
@@ -422,8 +363,8 @@ class ClockActivity : ScreenShapeActivity() {
     }
 
     override fun onBackPressed() {
-        if (::playerOverlay.isInitialized && playerOverlay.visibility == View.VISIBLE) {
-            hideTransientUi()
+        if (::playbackOverlay.isInitialized && playbackOverlay.isVisible) {
+            playbackOverlay.hide()
             return
         }
         leaveClock()
@@ -485,12 +426,14 @@ class ClockActivity : ScreenShapeActivity() {
         if (oldBalanceVisibility != balanceVisibility) balance.visibility = balanceVisibility
         val size = if (badgeMode) minOf(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 30f,
             resources.displayMetrics), contentWidth * .16f) else clockDigitSize(root, shape, isVerticalLayout, labelSpace)
+        val shrink = MeSettings.getInt(this, MeSettings.KEY_CLOCK_SHRINK, 0).coerceIn(0, 10)
+        val digitSize = if (badgeMode) size else size * (2f / (2f + shrink * .6f))
         listOf(R.id.tv_time, R.id.tv_colon, R.id.tv_minutes).forEach { id ->
-            findViewById<TextView>(id).setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            findViewById<TextView>(id).setTextSize(TypedValue.COMPLEX_UNIT_PX, digitSize)
         }
         val minute = findViewById<TextView>(R.id.tv_minutes)
         (minute.layoutParams as LinearLayout.LayoutParams).also {
-            it.topMargin = if (isVerticalLayout) -(size * .24f).toInt() else 0
+            it.topMargin = if (isVerticalLayout) -(digitSize * .24f).toInt() else 0
             minute.layoutParams = it
         }
         val digitsHeight = findViewById<TextView>(R.id.tv_time).lineHeight + dp(2)
@@ -499,7 +442,7 @@ class ClockActivity : ScreenShapeActivity() {
         root.setSafePadding(dp(16), safeTop, dp(16), 0)
         updateBadgeChrome()
         applyClockThemeColors()
-        fitPlayerPanel()
+        playbackOverlay.fit()
         applyClockTimeFormat()
     }
 
@@ -561,87 +504,10 @@ class ClockActivity : ScreenShapeActivity() {
         return lower.toFloat()
     }
 
-    private fun fitPlayerPanel() {
-        val shape = screenShape.geometry
-        if (shape.width <= 0 || shape.height <= 0) return
-        val overlay = playerPanel.layoutParams as FrameLayout.LayoutParams
-        val left = findViewById<View>(R.id.clock_exit)
-        val stop = findViewById<View>(R.id.clock_stop)
-        val right = findViewById<View>(R.id.clock_menu)
-        val landscape = shape.width > shape.height
-        val topBand = screenShape.clockTopControlBand(smallClock = true)
-        val alignEdges = isPortraitWindow(shape)
-        val circleInset = dp(TOP_ACTION_CIRCLE_INSET_DP)
-        val compact = shape.height < dp(330)
-        val widePortrait = isVerticalLayout && contentHeight > dp(460)
-        val maxWidth = if (alignEdges) shape.width - 2 * (topBand.safeInset + circleInset) else shape.width
-        overlay.width = minOf(dp(if (widePortrait) 320 else 280), contentWidth - dp(16), maxWidth)
-            .coerceAtLeast(1)
-        val progress = findViewById<View>(R.id.sb_music_progress)
-        val progressParams = progress.layoutParams as LinearLayout.LayoutParams
-        progressParams.height = dp(if (compact) 22 else 28)
-        progressParams.topMargin = dp(if (compact) 7 else 11)
-        progress.layoutParams = progressParams
-        val showProgress = progress.visibility == View.VISIBLE
-        shape.placeTransportCard(playerPanel, playButton, overlay, topBand.bottom + dp(4), compact,
-            anchor = if (shape.mode == ScreenMode.SQUARE || showProgress) TransportCardAnchor.BOTTOM else TransportCardAnchor.CENTER,
-            bottomSpace = dp(14), bottomPadding = if (showProgress) dp(if (compact) 10 else 14) else null)
-        playerPanel.layoutParams = overlay
-        // Use the fitted card as the reference for the portrait button gutters.
-        screenShape.fitClockTopControls(left, stop, right, groupStopWithMenu = landscape,
-            band = topBand, cardWidth = overlay.width.takeIf { alignEdges }, circleInset = circleInset,
-            inwardOffset = dp(PORTRAIT_TOP_ACTION_INSET_DP))
-    }
-
-    // ---------------- 播放器遮罩 ----------------
-
-    private fun setupPlayerOverlay() {
-        playerOverlay = findViewById(R.id.player_overlay)
-        playerPanel = findViewById(R.id.player_panel)
-        // 面板本身吃掉点击，点面板外面才算"点空白"
-        playerPanel.isClickable = true
-        tvSongName = findViewById(R.id.tv_song_name)
-        playButton = findViewById(R.id.btn_play)
-        playerOverlay.setOnClickListener { hideTransientUi() }
-        findViewById<View>(R.id.overlay_scrim).setOnClickListener {
-            if (playerExitAnimation != null) showPlayerOverlay() else hideTransientUi()
-        }
-        bindPlayerButton(R.id.btn_prev, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-        bindPlayerButton(R.id.btn_play, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-        bindPlayerButton(R.id.btn_next, 2147483645)
-        bindPlayerButton(R.id.clock_stop, KeyEvent.KEYCODE_MEDIA_STOP)
-        findViewById<View>(R.id.clock_exit).setOnClickListener { leaveClock(toConsole = true) }
-        findViewById<View>(R.id.clock_menu).setOnClickListener { openClockMenu() }
-    }
-
-    private fun bindPlayerButton(id: Int, keyCode: Int) {
-        findViewById<View>(id).setOnClickListener {
-            MeService.me?.keyHandleAction(keyCode)
-            scheduleOverlayAutoHide()
-        }
-    }
-
-    private fun showPlayerOverlay() {
-        if (!::playerOverlay.isInitialized) return
-        updatePlayerOverlay()
-        val wasVisible = playerOverlay.visibility == View.VISIBLE && playerExitAnimation == null
-        playerExitAnimation?.cancel()
-        playerExitAnimation = null
-        playerOverlay.alpha = 1f
-        playerOverlay.visibility = View.VISIBLE
-        updateBadgeChrome()
-        fitPlayerPanel()
-        if (!wasVisible) playerPanel.revealTransportCard()
-        updateLyricVisibility()
-        scheduleOverlayAutoHide()
-    }
-
-    private fun hideTransientUi() = hidePlayerOverlay()
-
     private fun updateBadgeChrome() {
         val digits = findViewById<View>(R.id.clock_digits)
         // The badge time shares the top band with the transient controls.
-        digits.visibility = if (badgeMode && playerOverlay.visibility == View.VISIBLE) View.INVISIBLE else View.VISIBLE
+        digits.visibility = if (badgeMode && playbackOverlay.isVisible) View.INVISIBLE else View.VISIBLE
         val progress = findViewById<CircularMusicProgressView>(R.id.circular_music_progress)
         progress.visibility = if (!badgeMode && isRoundScreen) View.VISIBLE else View.GONE
         if (badgeMode && SystemClock.elapsedRealtime() >= showMsgUntil) {
@@ -656,113 +522,31 @@ class ClockActivity : ScreenShapeActivity() {
         if (wallpaperMaskView.visibility != target) wallpaperMaskView.visibility = target
     }
 
-    private fun onClockTapped() = showPlayerOverlay()
-
-    private fun hidePlayerOverlay() {
-        if (!::playerOverlay.isInitialized) return
-        timeHandler.removeCallbacks(overlayAutoHideRunnable)
-        if (playerOverlay.visibility != View.VISIBLE || playerExitAnimation != null) return
-        TransitionManager.endTransitions(playerOverlay)
-        if (playerPanel.visibility == View.VISIBLE) {
-            val exit = playerPanel.dismissTransportCard { finishHidingPlayerOverlay() }
-            playerExitAnimation = exit
-            exit.start()
-        } else finishHidingPlayerOverlay()
-    }
-
-    private fun finishHidingPlayerOverlay() {
-        playerExitAnimation = null
-        playerOverlay.alpha = 0f
-        playerOverlay.visibility = View.GONE
-        updateBadgeChrome()
-    }
+    private fun onClockTapped() = playbackOverlay.show()
 
     private fun updateLyricVisibility(view: TextView = findViewById(R.id.tv_top)) {
-        val cardVisible = playerOverlay.visibility == View.VISIBLE && playerPanel.visibility == View.VISIBLE
+        val cardVisible = playbackOverlay.isVisible
         val visible = view.text.isNotEmpty() && !cardVisible
         view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
-    private fun scheduleOverlayAutoHide() {
-        if (!::playerOverlay.isInitialized) return
-        timeHandler.removeCallbacks(overlayAutoHideRunnable)
-        val overlayVisible = playerOverlay.visibility == View.VISIBLE
-        if (overlayVisible && !isUserSeeking) {
-            timeHandler.postDelayed(overlayAutoHideRunnable, OVERLAY_AUTO_HIDE_MILLIS)
-        }
-    }
-
-    private fun updatePlayerOverlay() {
-        val service = MeService.me
-        setTextIfChanged(tvSongName, service.mediaPanelTitle(getString(R.string.clock_idle_title)))
-        val showPause = service?.shouldShowPauseIcon() == true
-        if (playButton.isSelected != showPause) {
-            playButton.isSelected = showPause
-            // Use a direct vector so scaled selector children cannot inherit stale bounds.
-            playButton.setImageResource(if (showPause) R.drawable.console_round_pause else R.drawable.console_round_play_arrow)
-        }
-        playButton.contentDescription = if (playButton.isSelected) "暂停" else "播放"
-    }
-
     private fun openClockMenu() {
-        hideTransientUi()
-        val navigation = "快捷入口"
-        val display = "时钟与显示"
-        val wallpaper = "壁纸"
-        fun setting(label: String, key: String, default: Boolean = false, detail: String? = null) = MaterialMenuEntry(
-            0, display, label, detail = detail, checked = MeSettings.isEnabled(this, key, default), settingKey = key)
-        val rows = mutableListOf(
-            MaterialMenuEntry(2, navigation, "应用列表"),
-            MaterialMenuEntry(3, display, "旋转屏幕"),
-            setting("亮色主题", MeSettings.KEY_WHITE),
-            setting("显示歌词", MeSettings.KEY_LYRICS),
-            setting("显示秒", MeSettings.KEY_SHOW_SECONDS),
-            setting("24 小时制", MeSettings.KEY_T24, true),
-            setting("保持亮屏", MeSettings.KEY_DESK_KEEP_SCREEN_ON),
-            setting("电子徽章模式", MeSettings.KEY_BADGE_MODE, detail = "全屏展示背景图片／视频。"),
-            MaterialMenuEntry(4, wallpaper, "设置壁纸"),
-        )
-        if (listAutoWallpaperFiles().size > 1) rows += MaterialMenuEntry(5, wallpaper, "下一张壁纸")
-        MaterialMenuActivity.open(this, "小屏时钟菜单", rows, lightTheme)
+        playbackOverlay.hide()
+        ClockStyleSettingsActivity.open(this, ClockStyle.FOREST)
     }
 
     private fun applyClockThemeColors() {
         val surface = colorRole(attr.colorSurface)
-        val primary = colorRole(attr.colorPrimary)
+        val accent = smallClockAccent()
         val onSurface = colorRole(attr.colorOnSurface)
-        val buttonColor = ContextCompat.getColor(this, R.color.small_clock_button)
-        val songColor = ContextCompat.getColor(this, R.color.small_clock_song_title)
-        val buttonInk = ContextCompat.getColor(this, R.color.small_clock_button_ink)
         val variant = colorRole(attr.colorOnSurfaceVariant)
         window.setBackgroundDrawable(ColorDrawable(surface))
         findViewById<TextView>(R.id.tv_time).setTextColor(onSurface)
-        findViewById<TextView>(R.id.tv_minutes).setTextColor(primary)
-        findViewById<TextView>(R.id.tv_colon).setTextColor(androidx.core.graphics.ColorUtils.blendARGB(surface, primary, .46f))
-        findViewById<TextView>(R.id.tv_top).setTextColor(primary)
+        findViewById<TextView>(R.id.tv_minutes).setTextColor(accent)
+        findViewById<TextView>(R.id.tv_colon).setTextColor(androidx.core.graphics.ColorUtils.blendARGB(surface, accent, .60f))
+        findViewById<TextView>(R.id.tv_top).setTextColor(colorRole(attr.colorSecondary))
         findViewById<TextView>(R.id.tv_date).setTextColor(variant)
         applyBadgeTimeInk()
-        tvSongName.setTextColor(songColor)
-        findViewById<TextView>(R.id.tv_music_position).setTextColor(songColor)
-        findViewById<TextView>(R.id.tv_music_duration).setTextColor(songColor)
-        ViewCompat.setBackground(playerPanel, materialShape(ContextCompat.getColor(this, R.color.small_clock_player_surface), 28))
-        findViewById<WaveSeekBar>(R.id.sb_music_progress).apply {
-            activeColor = buttonColor
-            trackColor = 0x80C4E69E.toInt()
-        }
-        listOf(R.id.clock_exit, R.id.clock_stop, R.id.clock_menu, R.id.btn_play, R.id.btn_prev, R.id.btn_next).forEach { id ->
-            val icon = findViewById<ImageView>(id)
-            val topAction = id == R.id.clock_exit || id == R.id.clock_stop || id == R.id.clock_menu
-            icon.styleIcon(buttonColor, buttonInk, when {
-                topAction -> TOP_ACTION_CIRCLE_INSET_DP
-                id == R.id.btn_play -> 0
-                else -> 3
-            })
-            icon.enlargeTransportGlyph(when {
-                topAction -> 11
-                id == R.id.btn_play -> 7
-                else -> 8
-            })
-        }
     }
 
     private fun applyClockTimeFormat() {
@@ -777,22 +561,6 @@ class ClockActivity : ScreenShapeActivity() {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        }
-    }
-
-    private fun rotateScreen() {
-        requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT && !screenReverseFlag) {
-            screenReverseFlag = true
-            ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
-        } else if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && !screenReverseFlag) {
-            screenReverseFlag = true
-            ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
-        } else if (resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT && screenReverseFlag) {
-            // 重载会自动 screenReverseFlag = false
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-        } else {
-            // 重载会自动 screenReverseFlag = false
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         }
     }
 
@@ -867,148 +635,6 @@ class ClockActivity : ScreenShapeActivity() {
 
     // ---------------- 设置壁纸（和 DeskActivity 同一套文件） ----------------
 
-    private fun chooseWallpaper() {
-        Toast.makeText(this, "将图片或MP4视频放到内置存储的zyymeWallpaper中可每小时随机轮换", Toast.LENGTH_LONG).show()
-        val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            Intent.ACTION_OPEN_DOCUMENT
-        } else {
-            Intent.ACTION_GET_CONTENT
-        }
-        val intent = Intent(action).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                addCategory(Intent.CATEGORY_OPENABLE)
-            }
-            type = "*/*"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/mp4"))
-            }
-        }
-        startActivityForResult(intent, REQUEST_PICK_WALLPAPER)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == MaterialMenuActivity.REQUEST) {
-            if (resultCode == Activity.RESULT_OK) when (data?.getIntExtra(MaterialMenuActivity.ACTION, 0)) {
-                2 -> startActivity(Intent(this, AppListActivity::class.java).apply {
-                    putExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE, returnPackage)
-                })
-                3 -> rotateScreen()
-                4 -> chooseWallpaper()
-                5 -> advanceAutoWallpaper()
-            }
-            return
-        }
-        if (requestCode == REQUEST_PICK_WALLPAPER && resultCode == Activity.RESULT_OK) {
-            val source = data?.data ?: return
-            pendingWallpaperUri = source
-            if (isMp4Wallpaper(source)) {
-                saveWallpaperUri(source, isVideo = true)
-            } else {
-                val mimeType = contentResolver.getType(source)
-                if (mimeType?.startsWith("video/") == true) {
-                    Toast.makeText(this, "视频壁纸仅支持MP4格式", Toast.LENGTH_LONG).show()
-                    pendingWallpaperUri = null
-                    return
-                }
-                tryCropWallpaper(source)
-            }
-        } else if (requestCode == REQUEST_CROP_WALLPAPER && resultCode == Activity.RESULT_OK) {
-            val cropped = File(cacheDir, "desk_crop.jpg")
-            if (cropped.exists() && cropped.length() > 0L) {
-                saveWallpaperFile(cropped)
-            } else {
-                pendingWallpaperUri?.let { saveWallpaperUri(it) }
-            }
-        }
-    }
-
-    private fun tryCropWallpaper(source: Uri) {
-        val cropped = File(cacheDir, "desk_crop.jpg")
-        if (cropped.exists()) cropped.delete()
-        val output = FileProvider.getUriForFile(this, "$packageName.fileprovider", cropped)
-        val cropIntent = Intent("com.android.camera.action.CROP").apply {
-            setDataAndType(source, "image/*")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            putExtra("crop", "true")
-            putExtra("aspectX", resources.displayMetrics.widthPixels)
-            putExtra("aspectY", resources.displayMetrics.heightPixels)
-            putExtra("scale", true)
-            putExtra("return-data", false)
-            putExtra(MediaStore.EXTRA_OUTPUT, output)
-            putExtra("outputFormat", "JPEG")
-        }
-        val handlers = packageManager.queryIntentActivities(cropIntent, 0)
-        if (handlers.isEmpty()) {
-            saveWallpaperUri(source)
-            return
-        }
-        handlers.forEach {
-            grantUriPermission(
-                it.activityInfo.packageName,
-                output,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-        }
-        try {
-            startActivityForResult(cropIntent, REQUEST_CROP_WALLPAPER)
-        } catch (_: Exception) {
-            saveWallpaperUri(source)
-        }
-    }
-
-    private fun isMp4Wallpaper(source: Uri): Boolean {
-        if (contentResolver.getType(source).equals("video/mp4", ignoreCase = true)) return true
-        val displayName = try {
-            contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
-        } catch (_: Exception) {
-            null
-        }
-        return (displayName ?: source.lastPathSegment).orEmpty().endsWith(".mp4", ignoreCase = true)
-    }
-
-    private fun saveWallpaperUri(source: Uri, isVideo: Boolean = false) {
-        Thread {
-            try {
-                val target = File(filesDir, if (isVideo) "desk.mp4" else "desk.jpg")
-                val temporary = File(filesDir, "${target.name}.tmp")
-                val input = contentResolver.openInputStream(source)
-                    ?: throw IllegalStateException("无法读取选择的壁纸")
-                input.use {
-                    FileOutputStream(temporary).use { output -> input.copyTo(output) }
-                }
-                check(temporary.renameTo(target)) { "无法保存壁纸" }
-                File(filesDir, if (isVideo) "desk.jpg" else "desk.mp4").delete()
-                timeHandler.post { onWallpaperSaved() }
-            } catch (e: Exception) {
-                timeHandler.post { Toast.makeText(this, "壁纸设置失败：${e.message}", Toast.LENGTH_LONG).show() }
-            }
-        }.start()
-    }
-
-    private fun saveWallpaperFile(source: File) {
-        Thread {
-            try {
-                val target = File(filesDir, "desk.jpg")
-                source.inputStream().use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
-                }
-                File(filesDir, "desk.mp4").delete()
-                timeHandler.post { onWallpaperSaved() }
-            } catch (e: Exception) {
-                timeHandler.post { Toast.makeText(this, "壁纸设置失败：${e.message}", Toast.LENGTH_LONG).show() }
-            }
-        }.start()
-    }
-
-    private fun onWallpaperSaved() {
-        pendingWallpaperUri = null
-        loadClockWallpaper()
-        Toast.makeText(this, "壁纸已设置", Toast.LENGTH_SHORT).show()
-    }
-
     private fun scheduleHourlyWallpaperUpdates() {
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)
         val remainder = System.currentTimeMillis() % HOUR_MILLIS
@@ -1026,92 +652,16 @@ class ClockActivity : ScreenShapeActivity() {
         }
     }
 
-    private fun listAutoWallpaperFiles(): List<File> {
-        return try {
-            if (!autoWallpaperDirectory.exists()) {
-                autoWallpaperDirectory.mkdirs()
-            }
-            if (!autoWallpaperDirectory.isDirectory) {
-                emptyList()
-            } else {
-                autoWallpaperDirectory.listFiles()
-                    ?.filter { it.isFile && isAutoWallpaperFile(it) }
-                    ?.sortedBy { it.name.lowercase(Locale.ROOT) }
-                    .orEmpty()
-            }
-        } catch (_: SecurityException) {
-            emptyList()
-        }
-    }
-
-    private fun isAutoWallpaperFile(file: File): Boolean {
-        return when (file.extension.lowercase(Locale.ROOT)) {
-            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "mp4" -> true
-            else -> false
-        }
-    }
-
-    private fun hasSameAutoWallpaperFiles(files: List<File>): Boolean {
-        return files.map { it.absolutePath }.toSet() ==
-                autoWallpaperFiles.map { it.absolutePath }.toSet()
-    }
-
-    private fun shuffleAutoWallpaperFiles(files: List<File>, avoid: File? = null): List<File> {
-        val shuffled = files.shuffled().toMutableList()
-        if (avoid != null && shuffled.size > 1 && shuffled.first().absolutePath == avoid.absolutePath) {
-            shuffled[0] = shuffled[1].also { shuffled[1] = shuffled[0] }
-        }
-        return shuffled
-    }
-
     private fun advanceAutoWallpaper() {
-        val files = listAutoWallpaperFiles()
-        if (files.isEmpty()) {
-            autoWallpaperFiles = emptyList()
-            autoWallpaperIndex = -1
-            currentAutoWallpaper = null
-            loadClockWallpaper()
-            return
-        }
-
-        val previous = currentAutoWallpaper
-        if (!hasSameAutoWallpaperFiles(files) || autoWallpaperIndex !in autoWallpaperFiles.indices) {
-            autoWallpaperFiles = shuffleAutoWallpaperFiles(files, previous)
-            autoWallpaperIndex = 0
-        } else if (autoWallpaperIndex == autoWallpaperFiles.lastIndex) {
-            autoWallpaperFiles = shuffleAutoWallpaperFiles(files, previous)
-            autoWallpaperIndex = 0
-        } else {
-            autoWallpaperIndex++
-        }
-        currentAutoWallpaper = autoWallpaperFiles[autoWallpaperIndex]
+        wallpaperQueue.advance()
         loadClockWallpaper()
-    }
-
-    private fun selectAutoWallpaper(): File? {
-        val files = listAutoWallpaperFiles()
-        if (files.isEmpty()) {
-            autoWallpaperFiles = emptyList()
-            autoWallpaperIndex = -1
-            currentAutoWallpaper = null
-            return null
-        }
-        if (!hasSameAutoWallpaperFiles(files) ||
-            currentAutoWallpaper == null || !currentAutoWallpaper!!.isFile
-        ) {
-            autoWallpaperFiles = shuffleAutoWallpaperFiles(files)
-            autoWallpaperIndex = 0
-            currentAutoWallpaper = autoWallpaperFiles[autoWallpaperIndex]
-        }
-        return currentAutoWallpaper
     }
 
     private fun loadClockWallpaper() {
         if (isFinishing) return
         hideClockWallpaper()
-        val auto = selectAutoWallpaper()
-        val savedVideo = File(filesDir, "desk.mp4")
-        val selected = auto ?: savedVideo.takeIf { it.isFile } ?: File(filesDir, "desk.jpg")
+        val auto = wallpaperQueue.current()
+        val selected = auto ?: savedClockWallpaper(filesDir)
         if (selected.extension.equals("mp4", ignoreCase = true)) {
             videoWallpaperFile = selected
             wallpaperVideoView.visibility = if (FramebufferFrameRenderer.isStreaming()) View.GONE else View.VISIBLE
@@ -1127,6 +677,27 @@ class ClockActivity : ScreenShapeActivity() {
     private fun loadImageWallpaper(selected: File, fallbackToSaved: Boolean) {
         val width = wallpaperView.width.coerceAtLeast(resources.displayMetrics.widthPixels)
         val height = wallpaperView.height.coerceAtLeast(resources.displayMetrics.heightPixels)
+        if (Build.VERSION.SDK_INT >= 28 && selected.extension.equals("gif", ignoreCase = true)) {
+            val drawable = decodeAnimatedClockWallpaper(selected, width, height)
+            if (drawable != null) {
+                val lightText = decodeSampledFileSafely(selected, width, height)?.let { bitmap ->
+                    try { DeskWallpaperTone.prefersLightText(bitmap, width, height, badgeBandFraction()) }
+                    finally { bitmap.recycle() }
+                } ?: true
+                wallpaperView.setImageDrawable(drawable)
+                wallpaperView.visibility = View.VISIBLE
+                wallpaperBitmap?.recycle()
+                wallpaperBitmap = null
+                if (isActivityStarted) (drawable as Animatable).start()
+                wallpaperLoaded = true
+                if (badgeMode) {
+                    badgeLightInk = lightText
+                    applyBadgeTimeInk()
+                }
+                applyWallpaperMaskVisibility()
+                return
+            }
+        }
         val bitmap = decodeSampledFileSafely(selected, width, height)
             ?: if (fallbackToSaved) {
                 decodeSampledFileSafely(File(filesDir, "desk.jpg"), width, height)
@@ -1192,6 +763,7 @@ class ClockActivity : ScreenShapeActivity() {
     }
 
     private fun hideClockWallpaper() {
+        (wallpaperView.drawable as? Animatable)?.stop()
         badgeToneGeneration++
         releaseWallpaperPlayer()
         videoWallpaperFile = null
@@ -1396,77 +968,8 @@ class ClockActivity : ScreenShapeActivity() {
         return sample
     }
 
-    private fun updateMusicProgress(
-        seekBar: SeekBar,
-        positionView: TextView,
-        durationView: TextView,
-        position: Int?,
-        duration: Int
-    ) {
-        val targetVisibility = if (position != null && duration > 0) View.VISIBLE else View.GONE
-        val times = findViewById<View>(R.id.clock_seek_times)
-        if (seekBar.visibility != targetVisibility || times.visibility != targetVisibility) {
-            setPlayerProgressVisibility(seekBar, times, targetVisibility)
-        }
-        if (position == null || duration <= 0) {
-            if (isUserSeeking) {
-                isUserSeeking = false
-                scheduleOverlayAutoHide()
-            }
-            // Keep the last drawn progress while its view fades out. A new track replaces it
-            // before the section becomes visible again, and a hidden SeekBar cannot seek.
-            if (seekBar.isEnabled) seekBar.isEnabled = false
-            return
-        }
-
-        if (!seekBar.isEnabled) seekBar.isEnabled = true
-        if (seekBar.max != duration) {
-            seekBar.max = duration
-        }
-        if (!isUserSeeking) {
-            val progress = position.coerceIn(0, duration)
-            if (seekBar.progress != progress) seekBar.progress = progress
-            setTextIfChanged(positionView, formatMusicTime(position))
-        }
-        setTextIfChanged(durationView, formatMusicTime(duration))
-    }
-
-    private fun setPlayerProgressVisibility(seekBar: SeekBar, times: View, visibility: Int) {
-        val overlayVisible = playerOverlay.visibility == View.VISIBLE
-        if (overlayVisible && playerExitAnimation == null && ViewCompat.isLaidOut(playerPanel)) {
-            val bounds = ChangeBounds().addTarget(playerPanel)
-                .addTarget(tvSongName).addTarget(playButton.parent as View)
-                .addTarget(R.id.clock_exit).addTarget(R.id.clock_menu)
-            val fade = Fade().addTarget(seekBar).addTarget(times)
-            val reveal = TransitionSet().setOrdering(TransitionSet.ORDERING_TOGETHER)
-                .addTransition(bounds).addTransition(fade)
-                .setDuration(240L)
-                .setInterpolator(android.view.animation.AccelerateDecelerateInterpolator())
-            TransitionManager.beginDelayedTransition(playerOverlay, reveal)
-        }
-        seekBar.visibility = visibility
-        times.visibility = visibility
-        if (overlayVisible) fitPlayerPanel()
-    }
-
     private fun setTextIfChanged(view: TextView, text: String) {
         if (view.text.toString() != text) view.text = text
-    }
-
-    private fun seekMusicTo(target: Int) {
-        MeService.me?.seekPlaybackTo(target)
-    }
-
-    private fun formatMusicTime(millis: Int): String {
-        val totalSeconds = millis.coerceAtLeast(0) / 1000
-        val hours = totalSeconds / 3600
-        val minutes = totalSeconds % 3600 / 60
-        val seconds = totalSeconds % 60
-        return if (hours > 0) {
-            String.format("%d:%02d:%02d", hours, minutes, seconds)
-        } else {
-            String.format("%d:%02d", minutes, seconds)
-        }
     }
 
     private fun setFullscreen() {
@@ -1504,7 +1007,6 @@ class ClockActivity : ScreenShapeActivity() {
 //        mediaButtonReceiverDestroy()
         // 时间计时器回收
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)
-        timeHandler.removeCallbacks(overlayAutoHideRunnable)
         if (runnable != null) {
             timeHandler.removeCallbacks(runnable!!)
         }
@@ -1558,7 +1060,7 @@ class ClockActivity : ScreenShapeActivity() {
         if (keyEvent != null && (keyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
                 keyEvent.keyCode == KeyEvent.KEYCODE_ENTER) && !KeyBindings.capturing &&
             (confirmKey != KeyEvent.KEYCODE_UNKNOWN || KeyBindings.actionOf(keyEvent.keyCode) == null) &&
-            (confirmKey != KeyEvent.KEYCODE_UNKNOWN || playerOverlay.visibility != View.VISIBLE)) {
+            (confirmKey != KeyEvent.KEYCODE_UNKNOWN || !playbackOverlay.isVisible)) {
             return handleClockConfirm(keyEvent)
         }
         when (keyEvent?.action) {

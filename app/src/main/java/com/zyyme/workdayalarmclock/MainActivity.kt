@@ -1,8 +1,11 @@
 package com.zyyme.workdayalarmclock
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ObjectAnimator
+import android.animation.PropertyValuesHolder
 import androidx.appcompat.app.AlertDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.R.attr
 import com.google.android.material.textfield.TextInputLayout
@@ -20,10 +23,16 @@ import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.ViewGroup
+import android.view.WindowManager
+import androidx.core.view.ViewCompat
+import androidx.core.view.doOnPreDraw
+import androidx.core.widget.TextViewCompat
 import android.widget.FrameLayout
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -68,7 +77,7 @@ class MainActivity : ScreenShapeActivity() {
         private const val CONFIG_CAMERA_AUTO_BRIGHTNESS = 11
         private const val TOGGLE_HOME_LAUNCHER = 12
         private const val OPEN_TODO_URL = 13
-        private const val OPEN_DESK = 14
+        private const val SELECT_CLOCK_STYLE = 14
         private const val TOGGLE_COMPUTER_SPEAKER = 15
         private const val MENU_CHECK_UPDATE = 16
         private const val CONFIG_XIAOZHI = 17
@@ -121,11 +130,24 @@ class MainActivity : ScreenShapeActivity() {
     private var xiaozhiPressConsumed = false
     private var pendingCenterClickRunnable: Runnable? = null
 
-    private val scrollLogToBottom = Runnable {
-        if (isActivityVisible && ::logScrollView.isInitialized) {
-            // fullScroll() also transfers keyboard focus to the log.
-            logScrollView.scrollTo(0, logView.bottom + logScrollView.paddingBottom - logScrollView.height)
+    private var displayedLogStart = 0L
+    private var pendingLogPosition: LogPosition? = null
+
+    private data class LogPosition(val offset: Long, val lineTopOffset: Int, val followBottom: Boolean)
+
+    private fun restoreLogScroll() {
+        val position = pendingLogPosition ?: return
+        pendingLogPosition = null
+        val layout = logView.layout ?: return
+        val target = if (position.followBottom) {
+            logView.bottom + logScrollView.paddingBottom - logScrollView.height
+        } else {
+            val index = (position.offset - displayedLogStart).coerceIn(0L, logView.length().toLong()).toInt()
+            logView.top + logView.totalPaddingTop + layout.getLineTop(layout.getLineForOffset(index)) +
+                position.lineTopOffset
         }
+        // fullScroll() also transfers keyboard focus to the log.
+        logScrollView.scrollTo(0, target.coerceAtLeast(0))
     }
 
     private val refreshLogView = Runnable {
@@ -133,14 +155,21 @@ class MainActivity : ScreenShapeActivity() {
         logRefreshPending.set(false)
         if (!isActivityVisible || !::logView.isInitialized) return@Runnable
 
-        val latestLog = synchronized(MeService.logBuilder) {
-            MeService.logBuilder.toString()
+        val (latestLog, logStart) = synchronized(MeService.logBuilder) {
+            MeService.logBuilder.toString() to MeService.logStartOffset
         }
-        if (logView.text.toString() != latestLog) {
+        if (displayedLogStart != logStart || logView.text.toString() != latestLog) {
             refreshConsoleAddress()
+            if (pendingLogPosition == null) {
+                val layout = logView.layout
+                val y = logScrollView.scrollY - logView.top - logView.totalPaddingTop
+                val line = layout?.getLineForVertical(y) ?: 0
+                pendingLogPosition = LogPosition(displayedLogStart + (layout?.getLineStart(line) ?: 0),
+                    y - (layout?.getLineTop(line) ?: 0), !logScrollView.canScrollVertically(1))
+                logView.doOnPreDraw { restoreLogScroll() }
+            }
+            displayedLogStart = logStart
             logView.text = latestLog
-            logScrollView.removeCallbacks(scrollLogToBottom)
-            logScrollView.post(scrollLogToBottom)
         }
     }
 
@@ -152,13 +181,12 @@ class MainActivity : ScreenShapeActivity() {
     private val settingsMenuItems = listOf(
         SettingMenuItem(MeSettings.KEY_START_ON_BOOT, "开机启动"),
         SettingMenuItem(MeSettings.KEY_NO_SCREEN, "无屏设备模式",
-            "电源键单击触发一键，双击上一首，三击下一首；设为桌面时，HOME 键返回控制台并触发一键；不再进入时钟。"),
-        SettingMenuItem(MeSettings.KEY_CLOCK, "时钟模式"),
-        SettingMenuItem(MeSettings.KEY_DESK_CLOCK, "使用大屏时钟"),
+            "开启后单击电源键为唤醒小智或1键，小智唤醒会播放提示音。"),
+        SettingMenuItem(MeSettings.KEY_CLOCK, "时钟模式","启动后自动进入时钟界面"),
         SettingMenuItem(MeSettings.KEY_AUTO_BACK_CLOCK, "自动回到时钟", "10秒无播放后进入时钟模式。"),
         SettingMenuItem(MeSettings.KEY_LANDSCAPE, "锁定横屏"),
         SettingMenuItem(MeSettings.KEY_VERTICAL, "强制竖屏布局"),
-        SettingMenuItem(MeSettings.KEY_AP, "开机开热点(辅助)"),
+        SettingMenuItem(MeSettings.KEY_AP, "开机自启热点(辅助功能)"),
     )
 
     override fun onResume() {
@@ -176,6 +204,7 @@ class MainActivity : ScreenShapeActivity() {
         show2LogView()
         // 授权「安装未知应用」后回到前台继续安装
         MeUpdater.resumePendingInstall(this)
+        consoleMenu?.updateEntries(settingsMenuEntries())
     }
 
     override fun onStart() {
@@ -188,9 +217,6 @@ class MainActivity : ScreenShapeActivity() {
         isActivityVisible = false
         mainHandler.removeCallbacks(refreshLogView)
         logRefreshPending.set(false)
-        if (::logScrollView.isInitialized) {
-            logScrollView.removeCallbacks(scrollLogToBottom)
-        }
     }
 
     override fun onStop() {
@@ -257,24 +283,6 @@ class MainActivity : ScreenShapeActivity() {
         // 电池优化白名单：不关的话 Doze 会挂起后台网络、推迟闹钟
         if (savedInstanceState == null) {
             requestIgnoreBatteryOptimizationsIfNeeded()
-        }
-
-        // 检测到 su 文件就申请一次 root 授权（授权成功才会自动静默更新）
-        // 授权成功就不打扰，只有被拒绝（su 返回非 0 或超时）时才提示
-        if (MeUpdater.hasSuBinary()) {
-            Thread {
-                if (!MeUpdater.requestRootPermission()) {
-                    runOnUiThread {
-                        if (!isFinishing) {
-                            Toast.makeText(
-                                applicationContext,
-                                "授予ROOT权限可以自动安装更新",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    }
-                }
-            }.start()
         }
 
         // 检查二进制文件更新  lib不可写入 写入了重启也会恢复 于是没有热更新了
@@ -377,9 +385,15 @@ class MainActivity : ScreenShapeActivity() {
             setOnLongClickListener { toolbar.performLongClick() }
         }
         toolbar.post { if (!isFinishing) refreshConsoleAddress() }
+        if (savedInstanceState?.containsKey("consoleMenuScroll") == true) {
+            showSettingsMenu(animate = false)
+            consoleMenu?.scrollY = savedInstanceState.getInt("consoleMenuScroll")
+            if (savedInstanceState.getBoolean("clockStylePickerVisible")) openClockStylePicker()
+        }
     }
 
     override fun onScreenOutlineChanged() {
+        consoleMenu?.onScreenOutlineChanged()
         val shape = screenShape.geometry
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
         val page = toolbar.parent as View
@@ -523,7 +537,83 @@ class MainActivity : ScreenShapeActivity() {
         }
     }
 
-    private fun showSettingsMenu() {
+    private var consoleMenu: MaterialMenuPage? = null
+    internal val hasOpenConsoleMenu: Boolean get() = consoleMenu != null
+    private var clockStyleDialog: AlertDialog? = null
+    private var menuAnimator: ObjectAnimator? = null
+    private var closingConsoleMenu = false
+
+    private fun showSettingsMenu(animate: Boolean = true) {
+        if (consoleMenu != null) return
+        val console = screenShape.getChildAt(0) as ViewGroup
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+            .hideSoftInputFromWindow(console.windowToken, 0)
+        console.findFocus()?.clearFocus()
+        console.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        ViewCompat.setImportantForAccessibility(console, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS)
+        val menu = MaterialMenuPage(this, "控制台菜单", { closeSettingsMenu() }, ::handleMenuAction, showScreenMode = true)
+        consoleMenu = menu
+        menu.updateEntries(settingsMenuEntries())
+        // The menu covers the console even while its surface is fading in.
+        menu.view.isClickable = true
+        if (animate) {
+            menu.view.alpha = 0f
+            menu.view.translationX = menuSlideOffset()
+        }
+        screenShape.addView(menu.view, FrameLayout.LayoutParams(-1, -1))
+        if (animate) animateConsoleMenu(menu.view, entering = true) { console.visibility = View.INVISIBLE }
+        else console.visibility = View.INVISIBLE
+    }
+
+    private fun closeSettingsMenu(animate: Boolean = true) {
+        val menu = consoleMenu ?: return
+        if (closingConsoleMenu) return
+        val console = screenShape.getChildAt(0) as ViewGroup
+        console.visibility = View.VISIBLE
+        if (animate) {
+            closingConsoleMenu = true
+            animateConsoleMenu(menu.view, entering = false) { finishClosingSettingsMenu(menu, console) }
+        } else {
+            menuAnimator?.cancel()
+            finishClosingSettingsMenu(menu, console)
+        }
+    }
+
+    private fun finishClosingSettingsMenu(menu: MaterialMenuPage, console: ViewGroup) {
+        screenShape.removeView(menu.view)
+        consoleMenu = null
+        closingConsoleMenu = false
+        console.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        ViewCompat.setImportantForAccessibility(console, ViewCompat.IMPORTANT_FOR_ACCESSIBILITY_AUTO)
+        dpadPassthrough = false
+        dpadCenterLongPressTriggered = false
+        xiaozhiClickGate.reset()
+        refreshConsoleAddress()
+    }
+
+    private fun menuSlideOffset(): Float =
+        dp(12).toFloat() * if (ViewCompat.getLayoutDirection(screenShape) == ViewCompat.LAYOUT_DIRECTION_RTL) -1 else 1
+
+    private fun animateConsoleMenu(view: View, entering: Boolean, onEnd: () -> Unit) {
+        menuAnimator?.cancel()
+        val animation = ObjectAnimator.ofPropertyValuesHolder(view,
+            PropertyValuesHolder.ofFloat(View.ALPHA, if (entering) 1f else 0f),
+            PropertyValuesHolder.ofFloat(View.TRANSLATION_X, if (entering) 0f else menuSlideOffset()))
+        animation.duration = if (entering) 220L else 160L
+        animation.interpolator = if (entering) DecelerateInterpolator() else AccelerateInterpolator()
+        animation.addListener(object : AnimatorListenerAdapter() {
+            private var canceled = false
+            override fun onAnimationCancel(animation: Animator) { canceled = true }
+            override fun onAnimationEnd(animation: Animator) {
+                menuAnimator = null
+                if (!canceled) onEnd()
+            }
+        })
+        menuAnimator = animation
+        animation.start()
+    }
+
+    private fun settingsMenuEntries(): List<MaterialMenuEntry> {
         val enabled = MeSettings.getEnabledKeys(this, settingsMenuItems.map { it.key })
         val (startup, display) = "启动与运行" to "时钟与显示"
         val navigation = "快速入口"
@@ -531,8 +621,8 @@ class MainActivity : ScreenShapeActivity() {
         val network = "音频与网络"
         val maintenance = "维护"
         val rows = mutableListOf(
-            MaterialMenuEntry(OPEN_CLOCK, navigation, "打开小屏时钟模式"),
-            MaterialMenuEntry(OPEN_DESK, navigation, "打开大屏时钟模式"),
+            MaterialMenuEntry(OPEN_CLOCK, navigation, "进入时钟模式"),
+            MaterialMenuEntry(SELECT_CLOCK_STYLE, navigation, "时钟样式", ClockStyle.read(this).label),
             MaterialMenuEntry(OPEN_WEB, navigation, "打开 Web 控制台"),
             MaterialMenuEntry(OPEN_APPLIST, navigation, "打开应用列表"),
             MaterialMenuEntry(MENU_FAST_FORWARD, navigation, "播放快进"),
@@ -572,32 +662,30 @@ class MainActivity : ScreenShapeActivity() {
             MaterialMenuEntry(CONFIG_XIAOZHI, network, "小智 AI", detail = if (MeSettings.xiaozhiEnabled) "已开启" else "已关闭"),
         )
         rows += MaterialMenuEntry(0, maintenance, "自动更新",
-            detail = "开启后自动检查本版本的更新，获得 Root 授权后可自动安装。",
+            detail = "开启后自动检查更新。已授权 Root 或无障碍与安装权限时可自动安装。",
             checked = MeSettings.isEnabled(this, MeSettings.KEY_AUTO_UPDATE), settingKey = MeSettings.KEY_AUTO_UPDATE)
         rows += MaterialMenuEntry(MENU_CHECK_UPDATE, maintenance,
             if (MeUpdater.hasUpdate) "立即更新" else "检查更新")
         rows += MaterialMenuEntry(OPEN_HELP, maintenance, "使用教程")
         rows += MaterialMenuEntry(OPEN_DEVELOPER_OPTIONS, maintenance, "开发者选项")
         rows += MaterialMenuEntry(MENU_EXIT, maintenance, "退出${getString(R.string.app_name)}")
-        MaterialMenuActivity.open(this, "控制台菜单", rows)
+        return rows
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != MaterialMenuActivity.REQUEST) return
-        dpadPassthrough = false
-        dpadCenterLongPressTriggered = false
-        xiaozhiClickGate.reset()
-        if (resultCode != RESULT_OK) return
-        when (data?.getIntExtra(MaterialMenuActivity.ACTION, 0)) {
+    private fun handleMenuAction(action: Int) {
+        if (closingConsoleMenu) return
+        when (action) {
             MENU_EXIT -> exitApp()
             MENU_CHECK_UPDATE -> MeUpdater.checkAndUpdate(this)
             OPEN_HELP -> startActivity(Intent(this, WebActivity::class.java).apply {
                 putExtra(WebActivity.EXTRA_URL, "https://code.zyyme.com/zanjie1999/workdayAlarmClockAndroid#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D")
             })
             OPEN_WEB -> startActivity(Intent(this, WebActivity::class.java))
-            OPEN_CLOCK -> startActivity(Intent(this, ClockActivity::class.java))
-            OPEN_DESK -> startActivity(Intent(this, DeskActivity::class.java))
+            OPEN_CLOCK -> {
+                closeSettingsMenu(animate = false)
+                startActivity(MeSettings.createClockIntent(this))
+            }
+            SELECT_CLOCK_STYLE -> openClockStylePicker()
             OPEN_APPLIST -> startActivity(Intent(this, AppListActivity::class.java))
             MENU_PLAY_PAUSE -> MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
             MENU_FAST_FORWARD -> MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
@@ -621,6 +709,22 @@ class MainActivity : ScreenShapeActivity() {
             OPEN_DEVELOPER_OPTIONS -> openDeveloperOptions()
             CONFIG_XIAOZHI -> showXiaozhiSettingsDialog()
         }
+        consoleMenu?.updateEntries(settingsMenuEntries())
+    }
+
+    private fun openClockStylePicker() {
+        clockStyleDialog = showClockStylePicker(this, onSelected = { style ->
+            style.select(this)
+            consoleMenu?.updateEntries(settingsMenuEntries())
+        }, onSettings = { style ->
+            ClockStyleSettingsActivity.open(this, style)
+        }).also { dialog -> dialog.setOnDismissListener { clockStyleDialog = null } }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        consoleMenu?.let { outState.putInt("consoleMenuScroll", it.scrollY) }
+        outState.putBoolean("clockStylePickerVisible", clockStyleDialog?.isShowing == true)
+        super.onSaveInstanceState(outState)
     }
 
     private fun homeLauncherComponent() =
@@ -749,6 +853,7 @@ class MainActivity : ScreenShapeActivity() {
     private fun enableCameraServer() {
         MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_SERVER, true)
         MeService.me?.syncCameraServerSetting()
+        consoleMenu?.updateEntries(settingsMenuEntries())
     }
 
     /** 小智总开关（设置弹窗里的那一个）：关掉时顺手结束正在进行的会话 */
@@ -769,8 +874,13 @@ class MainActivity : ScreenShapeActivity() {
                 ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA) ==
                 PackageManager.PERMISSION_GRANTED
 
+    private fun TextView.applyDialogBodyTextSize() {
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, resources.getDimension(R.dimen.dialog_body_text_size))
+    }
+
     private fun showCameraPasswordDialog() {
         val input = EditText(this).apply {
+            applyDialogBodyTextSize()
             hint = "视频：ip:8880/密码/1，声音：ip:8880/密码/aac"
             inputType = InputType.TYPE_CLASS_TEXT or
                     InputType.TYPE_TEXT_VARIATION_URI or
@@ -780,7 +890,7 @@ class MainActivity : ScreenShapeActivity() {
             setSelection(text.length)
         }
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = workdayDialog(this)
             .setTitle("IP 摄像头密码")
             .setView(input)
             .setNegativeButton("取消", null)
@@ -832,6 +942,7 @@ class MainActivity : ScreenShapeActivity() {
 
         fun numberInput(defaultValue: String, currentValue: String, decimal: Boolean = false): EditText {
             return EditText(this).apply {
+                applyDialogBodyTextSize()
                 hint = defaultValue
                 inputType = InputType.TYPE_CLASS_NUMBER or if (decimal) {
                     InputType.TYPE_NUMBER_FLAG_DECIMAL
@@ -898,11 +1009,13 @@ class MainActivity : ScreenShapeActivity() {
         }
 
         val enabledSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "启用自动亮度"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
         }
         container.addView(enabledSwitch)
         val faceWakeSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "人脸检测触发亮屏/无人脸熄屏"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_FACE_WAKE)
             setOnCheckedChangeListener { _, checked ->
@@ -925,6 +1038,7 @@ class MainActivity : ScreenShapeActivity() {
         addBrightnessField("档位3系统亮度 (0-255)", level3)
         addBrightnessField("档位4系统亮度 (0-255)", level4)
         val closeScreenSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "档位0关闭屏幕（关闭时设置亮度0）"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN)
             setOnCheckedChangeListener { button, checked ->
@@ -936,6 +1050,7 @@ class MainActivity : ScreenShapeActivity() {
         }
         container.addView(closeScreenSwitch)
         val closeScreenLevel1Switch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "档位1关闭屏幕（关闭时设置上面的亮度）"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN_LEVEL_1)
             setOnCheckedChangeListener { button, checked ->
@@ -947,6 +1062,7 @@ class MainActivity : ScreenShapeActivity() {
         }
         container.addView(closeScreenLevel1Switch)
         val closeScreenKeepScreenOnSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "保持亮屏时仍关闭屏幕"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN_KEEP_SCREEN_ON)
             setOnCheckedChangeListener { button, checked ->
@@ -968,10 +1084,15 @@ class MainActivity : ScreenShapeActivity() {
             true
         )
         addNumberField("检测间隔（分钟，可小数，0连续）", interval)
+        val brightnessStatus = TextView(this).apply {
+            applyDialogBodyTextSize()
+            setTextColor(colorRole(com.google.android.material.R.attr.colorOnSurfaceVariant))
+            setPadding(0, 0, 0, dp(8))
+        }
+        container.addView(brightnessStatus, 0)
         val scroll = ScrollView(this).apply { addView(container) }
-        val currentBrightnessLevel = MeService.me?.ambientBrightnessLevel() ?: 4
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("自动亮度（当前等级 $currentBrightnessLevel，系统亮度 ${MeService.me?.ambientBrightnessValue() ?: 255}）")
+        val dialog = workdayDialog(this)
+            .setTitle("自动亮度")
             .setView(scroll)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存", null)
@@ -982,17 +1103,18 @@ class MainActivity : ScreenShapeActivity() {
             ) {
                 MeService.me?.startAmbientBrightnessPreview()
             }
-            val titleUpdater = object : Runnable {
+            val statusUpdater = object : Runnable {
                 override fun run() {
                     if (!dialog.isShowing) return
                     val level = MeService.me?.ambientBrightnessLevel() ?: 4
                     val value = MeService.me?.ambientBrightnessValue() ?: 255
                     val faceStatus = MeService.me?.ambientFaceStatus() ?: "未开启"
-                    dialog.setTitle("自动亮度（当前等级 $level，系统亮度 $value，人脸：$faceStatus）")
+                    val status = "当前等级 $level，系统亮度 $value，人脸：$faceStatus"
+                    if (brightnessStatus.text != status) brightnessStatus.text = status
                     mainHandler.postDelayed(this, 500L)
                 }
             }
-            mainHandler.post(titleUpdater)
+            mainHandler.post(statusUpdater)
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val levels = listOf(level1, level2, level3, level4).map { it.progress }
                 val wake = wakeLevel.text.toString().toIntOrNull()
@@ -1029,14 +1151,56 @@ class MainActivity : ScreenShapeActivity() {
                 dialog.dismiss()
             }
             dialog.setOnDismissListener {
-                mainHandler.removeCallbacks(titleUpdater)
+                mainHandler.removeCallbacks(statusUpdater)
                 MeService.me?.stopAmbientBrightnessPreview()
             }
         }
         dialog.show()
     }
 
+    /**
+     * 开发者选项没启用时，目标页在 onCreate 里直接 finish，startActivity 不抛异常，
+     * 表现就是「点了没反应」。所以要先判断开关、尽量自己打开，再决定进哪个页面。
+     */
     private fun openDeveloperOptions() {
+        if (isDevelopmentSettingsEnabled()) {
+            startDevelopmentSettings()
+            return
+        }
+        if (enableDevelopmentSettings()) {
+            Toast.makeText(this, "已开启开发者选项", Toast.LENGTH_SHORT).show()
+            startDevelopmentSettings()
+            return
+        }
+        // 没有 WRITE_SECURE_SETTINGS，只能带用户去「关于手机」连点版本号
+        Toast.makeText(this, "请在「版本号」上连续点击 7 次开启开发者选项", Toast.LENGTH_LONG).show()
+        if (!startDeviceInfoSettings()) {
+            startDevelopmentSettings()
+        }
+    }
+
+    /** 开发者选项是否已启用。4.2 才开始隐藏这个入口，更低版本直接当作已启用 */
+    private fun isDevelopmentSettingsEnabled(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1) return true
+        return try {
+            Settings.Global.getInt(contentResolver, "development_settings_enabled", 0) == 1
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /** 直接写开关，有 root 或 adb 授权过 WRITE_SECURE_SETTINGS 时能成功 */
+    private fun enableDevelopmentSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN_MR1) return true
+        return try {
+            Settings.Global.putInt(contentResolver, "development_settings_enabled", 1)
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun startDevelopmentSettings() {
         try {
             startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
         } catch (_: Exception) {
@@ -1046,6 +1210,13 @@ class MainActivity : ScreenShapeActivity() {
                 Toast.makeText(this, "打开开发者选项失败", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun startDeviceInfoSettings(): Boolean = try {
+        startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+        true
+    } catch (_: Exception) {
+        false
     }
 
     override fun onRequestPermissionsResult(
@@ -1122,6 +1293,7 @@ class MainActivity : ScreenShapeActivity() {
             textSize = 14f
         })
         val input = EditText(this).apply {
+            applyDialogBodyTextSize()
             hint = "通知内容将拼在URL末端推送，也支持标签替换：应用{app}包名{pkg}标题{title}内容{msg}"
             inputType = InputType.TYPE_CLASS_TEXT or
                     InputType.TYPE_TEXT_VARIATION_URI or
@@ -1133,6 +1305,7 @@ class MainActivity : ScreenShapeActivity() {
         container.addView(input)
 
         val screenOffOnlySwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "亮屏时不推送"
             isChecked = MeSettings.isEnabled(
                 this@MainActivity,
@@ -1173,11 +1346,13 @@ class MainActivity : ScreenShapeActivity() {
         if (appChoices.isEmpty()) {
             container.addView(TextView(this).apply {
                 text = "暂无最近转发过通知的应用"
+                applyDialogBodyTextSize()
                 setPadding(0, (6 * density).toInt(), 0, (8 * density).toInt())
             })
         } else {
             appChoices.forEach { (packageName, displayName) ->
                 val checkBox = CheckBox(this).apply {
+                    applyDialogBodyTextSize()
                     text = displayName
                     isChecked = packageName in savedBlacklist
                     setPadding(0, (2 * density).toInt(), 0, (2 * density).toInt())
@@ -1189,7 +1364,7 @@ class MainActivity : ScreenShapeActivity() {
 
         val scroll = ScrollView(this).apply { addView(container) }
 
-        MaterialAlertDialogBuilder(this)
+        workdayDialog(this)
             .setTitle("通知转发设置")
             .setView(scroll)
             .setNegativeButton("取消", null)
@@ -1215,9 +1390,12 @@ class MainActivity : ScreenShapeActivity() {
     }
 
     private fun showTodoUrlDialog() {
+        val configuration = resources.configuration
+        val compact = configuration.screenWidthDp in 1..300 || configuration.screenHeightDp in 1..320
+        val horizontalInset = dp(if (compact) 16 else 24)
         val input = EditText(this).apply {
-            hint = "需要返回[\"待办1\",\"待办2\"]的jsonArray或纯文本"
-            setHintTextColor(Color.GRAY)
+            applyDialogBodyTextSize()
+            hint = "接口地址"
             inputType = InputType.TYPE_CLASS_TEXT or
                     InputType.TYPE_TEXT_VARIATION_URI or
                     InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -1226,15 +1404,53 @@ class MainActivity : ScreenShapeActivity() {
             setSelection(text.length)
         }
 
-        MaterialAlertDialogBuilder(this)
-            .setTitle("待办接口URL")
-            .setView(input)
+        val content = ScrollView(this).apply {
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(horizontalInset, dp(if (compact) 6 else 12), horizontalInset,
+                    dp(if (compact) 8 else 16))
+                addView(input, LinearLayout.LayoutParams(-1, -2))
+                addView(TextView(this@MainActivity).apply {
+                    applyDialogBodyTextSize()
+                    setTextColor(colorRole(attr.colorOnSurfaceVariant))
+                    text = if (compact) "返回 JSON 数组或纯文本。"
+                    else "接口需返回 JSON 数组（如 [\"待办1\",\"待办2\"]）或纯文本。"
+                }, LinearLayout.LayoutParams(-1, -2).apply {
+                    topMargin = dp(if (compact) 4 else 8)
+                })
+            })
+        }
+        val title = "待办接口URL"
+        val builder = workdayDialog(this)
+        if (compact) {
+            builder.setBackgroundInsetTop(dp(4)).setBackgroundInsetBottom(dp(4))
+                .setBackgroundInsetStart(dp(8)).setBackgroundInsetEnd(dp(8))
+                .setCustomTitle(TextView(this).apply {
+                    text = title
+                    gravity = Gravity.CENTER_VERTICAL
+                    minHeight = dp(38)
+                    setPadding(horizontalInset, 0, horizontalInset, 0)
+                    TextViewCompat.setTextAppearance(this, dialogTitleAppearance(this@MainActivity))
+                    setTextColor(colorRole(attr.colorOnSurface))
+                    ViewCompat.setAccessibilityHeading(this, true)
+                })
+        } else {
+            builder.setTitle(title)
+        }
+        val dialog = builder.setView(content)
             .setNegativeButton("取消", null)
             .setPositiveButton("保存") { _, _ ->
                 MeSettings.setTodoUrl(this, input.text.toString())
                 MeService.me?.refreshTodoNow()
             }
-            .show()
+            .create()
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+        if (compact) dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        dialog.show()
+        if (compact) {
+            val width = minOf(screenShape.width - dp(12), dp(320))
+            if (width > 0) dialog.window?.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
     }
 
     /**
@@ -1267,7 +1483,7 @@ class MainActivity : ScreenShapeActivity() {
                 captureDialog?.dismiss()
             }
 
-            val dialog = MaterialAlertDialogBuilder(this)
+            val dialog = workdayDialog(this)
                 .setTitle("绑定「${action.label}」")
                 .setMessage("请按下要绑定的按键")
                 .setNegativeButton("取消", null)
@@ -1306,7 +1522,7 @@ class MainActivity : ScreenShapeActivity() {
                 setPadding(0, 0, dp(6), 0)
                 addView(TextView(context).apply {
                     text = action.label
-                    textSize = 15f
+                    applyDialogBodyTextSize()
                 })
             }
             row.addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
@@ -1343,7 +1559,7 @@ class MainActivity : ScreenShapeActivity() {
             refreshValue(action.id)
         }
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = workdayDialog(this)
             .setTitle("按键绑定")
             .setView(ScrollView(this).apply { addView(container) })
             .setNegativeButton("取消", null)
@@ -1378,6 +1594,7 @@ class MainActivity : ScreenShapeActivity() {
 
         fun addInput(value: String, password: Boolean = false): EditText {
             val input = EditText(this).apply {
+                applyDialogBodyTextSize()
                 setSingleLine(true)
                 inputType = if (password) {
                     InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -1393,6 +1610,7 @@ class MainActivity : ScreenShapeActivity() {
 
         // 总开关：没有麦克风权限时先申请，授权回来再自动打开
         val enableSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "启用小智AI"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_XIAOZHI)
         }
@@ -1419,6 +1637,7 @@ class MainActivity : ScreenShapeActivity() {
 
         // 激活：状态直接回显在按钮上
         val activationButton = Button(this).apply {
+            applyDialogBodyTextSize()
             text = XiaozhiAssistant.activationLabel
             setOnClickListener {
                 XiaozhiAssistant.requestActivation()
@@ -1432,6 +1651,7 @@ class MainActivity : ScreenShapeActivity() {
         val deviceIdInput = addInput(XiaozhiDeviceInfo.deviceMac(this@MainActivity))
 
         container.addView(Button(this).apply {
+            applyDialogBodyTextSize()
             text = "随机生成一个"
             setOnClickListener {
                 deviceIdInput.setText(XiaozhiDeviceInfo.newMac())
@@ -1446,6 +1666,7 @@ class MainActivity : ScreenShapeActivity() {
 
         addLabel("静默结束超时")
         val silenceInput = EditText(this).apply {
+            applyDialogBodyTextSize()
             inputType = InputType.TYPE_CLASS_NUMBER
             setSingleLine(true)
             setText(MeSettings.getXiaozhiSilenceTimeout(this@MainActivity).toString())
@@ -1453,6 +1674,7 @@ class MainActivity : ScreenShapeActivity() {
         container.addView(silenceInput)
 
         val autoContinueSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "连续对话"
             isChecked = MeSettings.isXiaozhiAutoContinue(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1460,6 +1682,7 @@ class MainActivity : ScreenShapeActivity() {
         container.addView(autoContinueSwitch)
 
         val pauseMediaSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "对话时暂停音乐"
             isChecked = MeSettings.isXiaozhiPauseMedia(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1467,6 +1690,7 @@ class MainActivity : ScreenShapeActivity() {
         container.addView(pauseMediaSwitch)
 
         val micDenoiseSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "麦克风降噪"
             isChecked = MeSettings.isXiaozhiMicDenoise(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1474,6 +1698,7 @@ class MainActivity : ScreenShapeActivity() {
         container.addView(micDenoiseSwitch)
 
         val autoGainSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "自动增益"
             isChecked = MeSettings.isXiaozhiAutoGain(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1482,6 +1707,7 @@ class MainActivity : ScreenShapeActivity() {
 
         // 说话打断：播报中音量突然变高就当成人在说话，直接打断。
         val talkInterruptSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "说话打断"
             isChecked = MeSettings.isXiaozhiTalkInterrupt(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1500,6 +1726,7 @@ class MainActivity : ScreenShapeActivity() {
         })
 
         val allowPhotoSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "允许拍照"
             isChecked = MeSettings.isXiaozhiAllowPhoto(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1519,12 +1746,14 @@ class MainActivity : ScreenShapeActivity() {
 
         // 语音唤醒：需要额外装一个插件 APK，没装就弹窗引导下载
         val wakeDenoiseSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "待机监听唤醒时麦克风降噪"
             isChecked = MeSettings.isXiaozhiWakeDenoise(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
             visibility = if (MeSettings.isXiaozhiVoiceWake(this@MainActivity)) View.VISIBLE else View.GONE
         }
         val wakeKeywordsInput = EditText(this).apply {
+            applyDialogBodyTextSize()
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             gravity = android.view.Gravity.TOP or android.view.Gravity.START
             minLines = 6
@@ -1568,6 +1797,7 @@ class MainActivity : ScreenShapeActivity() {
 
         // AI 降噪：模型和 so 都在唤醒插件里，没装或者版本太旧就走同一套下载引导
         val aiDenoiseSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "AI降噪"
             isChecked = MeSettings.isXiaozhiAiDenoise(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1586,6 +1816,7 @@ class MainActivity : ScreenShapeActivity() {
         container.addView(aiDenoiseSwitch)
 
         val voiceWakeSwitch = MaterialSwitch(this).apply {
+            applyDialogBodyTextSize()
             text = "语音唤醒"
             isChecked = MeSettings.isXiaozhiVoiceWake(this@MainActivity)
             setPadding(0, dp(10), 0, 0)
@@ -1619,7 +1850,7 @@ class MainActivity : ScreenShapeActivity() {
 
         val scroll = ScrollView(this).apply { addView(container) }
 
-        val dialog = MaterialAlertDialogBuilder(this)
+        val dialog = workdayDialog(this)
             .setTitle("小智AI")
             .setView(scroll)
             .setNegativeButton("关闭", null)
@@ -1645,7 +1876,10 @@ class MainActivity : ScreenShapeActivity() {
             }
         }
         dialog.setOnShowListener { mainHandler.postDelayed(activationRefresher, 800L) }
-        dialog.setOnDismissListener { mainHandler.removeCallbacks(activationRefresher) }
+        dialog.setOnDismissListener {
+            mainHandler.removeCallbacks(activationRefresher)
+            consoleMenu?.updateEntries(settingsMenuEntries())
+        }
         dialog.show()
     }
 
@@ -1663,7 +1897,7 @@ class MainActivity : ScreenShapeActivity() {
         } else {
             "当前已装 $installedVersion，需要更新"
         }
-        MaterialAlertDialogBuilder(this)
+        workdayDialog(this)
             .setTitle(if (installedVersion == null) "需要语音唤醒插件" else "需要更新语音唤醒插件")
             .setMessage(
                 (if (forDenoise) {
@@ -1739,7 +1973,7 @@ class MainActivity : ScreenShapeActivity() {
         if (isFinishing) {
             return
         }
-        MaterialAlertDialogBuilder(this)
+        workdayDialog(this)
             .setTitle("允许后台运行")
             .setMessage("系统在息屏后会限制后台网络并推迟闹钟。将本应用加入电池优化白名单，闹钟和局域网访问才稳定。")
             .setPositiveButton("去设置") { _, _ ->
@@ -1828,11 +2062,10 @@ class MainActivity : ScreenShapeActivity() {
     }
 
     override fun onDestroy() {
+        menuAnimator?.cancel()
+        clockStyleDialog?.dismiss()
         mainHandler.removeCallbacks(refreshLogView)
         mainHandler.removeCallbacks(dpadCenterLongPressRunnable)
-        if (::logScrollView.isInitialized) {
-            logScrollView.removeCallbacks(scrollLogToBottom)
-        }
         print2LogView("控制台退出...")
 //        mediaButtonReceiverDestroy()
 //        stopService(Intent(this, MeService::class.java))
@@ -1842,6 +2075,10 @@ class MainActivity : ScreenShapeActivity() {
     }
 
     override fun onBackPressed() {
+        if (consoleMenu != null) {
+            closeSettingsMenu()
+            return
+        }
         // 默认时钟模式的设备 返回退到全屏时钟
         if (useClockMode) {
             MeSettings.applyClockTheme(this)
@@ -1855,7 +2092,7 @@ class MainActivity : ScreenShapeActivity() {
 
     override fun dispatchKeyEvent(keyEvent: KeyEvent?): Boolean {
         // 菜单打开时按键不劫持：原样交给系统，也别喂给双击判定
-        if (dpadPassthrough) {
+        if (dpadPassthrough || consoleMenu != null) {
             if (keyEvent?.action == KeyEvent.ACTION_UP && keyEvent.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
                 dpadCenterLongPressTriggered = false
             }

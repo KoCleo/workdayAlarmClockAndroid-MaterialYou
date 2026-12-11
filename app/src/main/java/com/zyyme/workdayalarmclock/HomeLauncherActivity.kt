@@ -87,7 +87,7 @@ class HomeLauncherActivity : Activity() {
         val returnPackage = findPreviousPackage()
 
         val clockIsVisible = ClockActivity.me?.isActivityStarted == true ||
-                DeskActivity.me?.isActivityStarted == true
+                DeskActivity.me?.isActivityStarted == true || FaceClockActivity.visible != null
 
         val destination = if (clockIsVisible) {
             Intent(this, AppListActivity::class.java).apply {

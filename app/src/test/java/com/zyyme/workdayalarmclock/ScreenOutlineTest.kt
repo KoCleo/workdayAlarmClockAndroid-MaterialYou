@@ -7,7 +7,10 @@ class ScreenOutlineTest {
     @Test fun resolvesLocalModesWithSquareFallback() {
         assertEquals(ScreenMode.SQUARE, ScreenMode.fromId(1))
         assertEquals(ScreenMode.ROUND, ScreenMode.fromId(2))
-        assertEquals(ScreenMode.FLAT, ScreenMode.fromId(3))
+        assertEquals(ScreenMode.ROUND, ScreenMode.fromId(3))
+        assertEquals(ScreenMode.ROUND, ScreenMode.ROUND.forWindow(240, 240))
+        assertEquals(ScreenMode.FLAT, ScreenMode.ROUND.forWindow(240, 204))
+        assertEquals(ScreenMode.SQUARE, ScreenMode.SQUARE.forWindow(240, 204))
         listOf(0, -1, 99).forEach { assertEquals(ScreenMode.SQUARE, ScreenMode.fromId(it)) }
     }
     @Test fun roundUsesShortSideInNonSquareWindow() {

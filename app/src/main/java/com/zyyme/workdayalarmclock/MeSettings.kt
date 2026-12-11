@@ -19,6 +19,8 @@ object MeSettings {
     private const val LEGACY_KEY_DISABLE = "disable"
     const val KEY_NO_SCREEN = "no_screen"
     const val KEY_CLOCK = "clock"
+    const val KEY_CLOCK_SHRINK = "clock_shrink"
+    const val KEY_CLOCK_STYLE = "clock_style"
     const val KEY_DESK_CLOCK = "desk_clock"
     const val KEY_SHOW_SECONDS = "show_seconds"
     private const val LEGACY_KEY_HIDE_SECONDS = "tss"
@@ -351,12 +353,12 @@ object MeSettings {
     }
 
     fun createClockIntent(context: Context): Intent {
-        val activityClass = if (isEnabled(context, KEY_DESK_CLOCK)) {
-            DeskActivity::class.java
-        } else {
-            ClockActivity::class.java
+        val style = ClockStyle.read(context)
+        return when (style) {
+            ClockStyle.FOREST -> Intent(context, ClockActivity::class.java)
+            ClockStyle.DESK -> Intent(context, DeskActivity::class.java)
+            ClockStyle.FLIP, ClockStyle.ANALOG -> FaceClockActivity.intent(context, style)
         }
-        return Intent(context, activityClass)
     }
 
     fun applyClockTheme(context: Context) {

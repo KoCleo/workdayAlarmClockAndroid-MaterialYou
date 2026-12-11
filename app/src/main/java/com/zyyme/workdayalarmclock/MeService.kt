@@ -149,6 +149,8 @@ class MeService : Service() {
         }
 
         val logBuilder = StringBuilder()
+        var logStartOffset = 0L
+            private set
 
         const val ACTION_PLAY = "com.zyyme.workdayalarmclock.ACTION_PLAY"
         const val ACTION_NEXT = "com.zyyme.workdayalarmclock.ACTION_NEXT"
@@ -632,7 +634,8 @@ class MeService : Service() {
         }
         autoBackClockRunnable = Runnable {
             autoBackClockRunnable = null
-            if (!MeSettings.isEnabled(this, MeSettings.KEY_AUTO_BACK_CLOCK)) {
+            if (MainActivity.me?.hasOpenConsoleMenu == true ||
+                !MeSettings.isEnabled(this, MeSettings.KEY_AUTO_BACK_CLOCK)) {
                 return@Runnable
             }
             // 解决小爱的悬浮窗不会消失的bug  虽然不知道当前显示的app是什么，但是直接启动一下本应启动的小爱同学也无伤大雅
@@ -1474,6 +1477,7 @@ class MeService : Service() {
         MainActivity.me?.finish()
         ClockActivity.me?.finish()
         DeskActivity.me?.finish()
+        FaceClockActivity.visible?.finish()
         udpServerSocket?.close()
         wakeLock?.release()
         wakeLockPlay?.release()
@@ -1667,9 +1671,11 @@ class MeService : Service() {
                 // 找到第一个换行符的位置，从那里开始截断
                 val firstNewLine = logBuilder.indexOf("\n", logBuilder.length - maxLogLength)
                 if (firstNewLine != -1) {
+                    logStartOffset += firstNewLine + 1
                     logBuilder.delete(0, firstNewLine + 1) // +1 是\n
                 } else {
                     // 如果没有找到换行符，直接截断到最大长度
+                    logStartOffset += logBuilder.length - maxLogLength
                     logBuilder.delete(0, logBuilder.length - maxLogLength)
                 }
             }
@@ -1744,9 +1750,7 @@ class MeService : Service() {
                 mainHandler.post {
                     DeskActivity.me?.showEcho(msg)
                     if (ClockActivity.me != null) {
-                        if ("工作咩闹钟" == msg) {
-                            ClockActivity.me?.showMsg("停止播放")
-                        } else {
+                        if ("工作咩闹钟" != msg) {
                             ClockActivity.me?.showMsg(msg)
                         }
                     }
@@ -1768,6 +1772,7 @@ class MeService : Service() {
                 stopPlayback()
                 // 给超大的闹钟停止收起来
                 mainHandler.post {
+                    FaceClockActivity.visible?.endAlarm()
                     if (DeskActivity.me?.alarmMode == true) {
                         DeskActivity.me?.showAlarmControls(false)
                     }
@@ -1851,7 +1856,10 @@ class MeService : Service() {
             } else if (s == "SCREENOFF") {
                 requestScreenOff()
             } else if (s == "ALARMSTOP") {
-                mainHandler.post { DeskActivity.me?.showAlarmControls(false) }
+                mainHandler.post {
+                    DeskActivity.me?.showAlarmControls(false)
+                    FaceClockActivity.visible?.endAlarm()
+                }
                 if (!shouldKeepScreenOnForAlarm()) {
                     requestScreenOff()
                 }
@@ -2270,6 +2278,7 @@ class MeService : Service() {
             onPlay()
             startPlaybackCheckpoint()
             ysSetLedsValue(MeYsLed.EMPTY)
+            XiaozhiAssistant.onMediaPlaybackStarted()
         } catch (e: IllegalStateException) {
             print2LogView("play启动失败: $e")
         }
@@ -2690,6 +2699,13 @@ class MeService : Service() {
         if (action == "stop" && isStop && MeSettings.xiaozhiEnabled) {
             print2LogView("停止状态下 唤醒小智")
             XiaozhiAssistant.start()
+            return
+        }
+        if (action == "stop") {
+            runOnPlaybackThread {
+                stopPlayback()
+                toGo(action)
+            }
             return
         }
         clearLyrics()
@@ -3389,29 +3405,43 @@ class MeService : Service() {
             e.printStackTrace()
             print2LogView("热点开启出错，没有修改系统设置的权限")
         }
-        try {
-            // 打开热点设置
-            Handler(Looper.getMainLooper()).post {
-                print2LogView("如果没有自动点击，请确保无障碍服务已开启")
-                Toast.makeText(this,"如果没有自动点击，请确保无障碍服务已开启", Toast.LENGTH_LONG).show()
-                startActivity(Intent().apply {
-                    component = ComponentName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-            print2LogView("打开热点设置出错：${e.message}")
+        Handler(Looper.getMainLooper()).post {
+            print2LogView("如果没有自动点击，请确保无障碍服务已开启")
+            Toast.makeText(this, "如果没有自动点击，请确保无障碍服务已开启", Toast.LENGTH_LONG).show()
+            MeAccessibilityService.beginApTask()
+            openTetherSettings()
+        }
+    }
+
+    /**
+     * 打开系统热点设置页。
+     * 各 ROM 的 settings 类名不一致，先走隐式 action（最通用），再逐级退回。
+     * 必须在主线程调用。
+     */
+    private fun openTetherSettings() {
+        val candidates = listOf(
+            // AOSP 里 Settings$TetherSettingsActivity 注册的 action，绝大多数 ROM 都认
+            Intent("android.settings.TETHER_SETTINGS"),
+            Intent().setComponent(
+                ComponentName("com.android.settings", "com.android.settings.Settings\$TetherSettingsActivity")
+            ),
+            // 退到无线设置首页，由无障碍点进「热点和网络共享」
+            Intent("android.settings.WIRELESS_SETTINGS"),
+            Intent().setComponent(
+                ComponentName("com.android.settings", "com.android.settings.Settings\$NetworkDashboardActivity")
+            )
+        )
+        for (intent in candidates) {
             try {
-                startActivity(Intent().apply {
-                    component = ComponentName("com.android.settings", "com.android.settings.Settings\$NetworkDashboardActivity")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+                print2LogView("打开热点设置：${intent.action ?: intent.component?.className}")
+                return
             } catch (e: Exception) {
-                e.printStackTrace()
-                print2LogView("打开网络设置出错：${e.message}")
+                print2LogView("打开热点设置失败：${e.message}")
             }
         }
+        print2LogView("找不到系统热点设置页")
     }
 
 

@@ -1,8 +1,6 @@
 package com.zyyme.workdayalarmclock
 
 import android.app.Activity
-import androidx.appcompat.app.AlertDialog
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.R.attr
 import androidx.core.content.res.ResourcesCompat
@@ -11,6 +9,7 @@ import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.drawable.Animatable
 import android.graphics.Color
 import android.graphics.drawable.Drawable
 import android.media.MediaPlayer
@@ -21,8 +20,6 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.provider.MediaStore
-import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
@@ -47,7 +44,6 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
-import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -60,7 +56,6 @@ import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
 import java.io.File
-import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,18 +72,7 @@ class DeskActivity : ScreenShapeActivity() {
 
         const val EXTRA_ALARM_MODE = "deskAlarmMode"
 
-        private const val REQUEST_PICK_WALLPAPER = 201
-        private const val REQUEST_CROP_WALLPAPER = 202
 
-        private const val CONTENT_NONE = 0
-        private const val CONTENT_TIME = 1
-        private const val CONTENT_PLAYER = 2
-        private const val LEGACY_CONTENT_LYRICS = 3
-        private const val CONTENT_TODO = 4
-        private const val CONTENT_PINNED_APPS = 5
-
-        private const val LYRICS_NONE = 2
-        private const val LYRICS_ADAPTIVE = 3
         private const val HOUR_MILLIS = 60L * 60L * 1000L
         private const val CONFIRM_LONG_PRESS_DELAY_MS = 900L
 
@@ -100,14 +84,7 @@ class DeskActivity : ScreenShapeActivity() {
         if (!isFinishing) setFullscreen()
     }
     @Volatile var isActivityStarted = false
-    private val slotKeys = arrayOf(
-        MeSettings.KEY_DESK_SLOT_TOP_LEFT,
-        MeSettings.KEY_DESK_SLOT_TOP_RIGHT,
-        MeSettings.KEY_DESK_SLOT_BOTTOM_LEFT,
-        MeSettings.KEY_DESK_SLOT_BOTTOM_RIGHT
-    )
-    private val defaultSlots = intArrayOf(CONTENT_NONE, CONTENT_NONE, CONTENT_TIME, CONTENT_PLAYER)
-    private val slotValues = defaultSlots.copyOf()
+    private var slotValues = IntArray(4)
 
     private lateinit var wallpaperView: ImageView
     private lateinit var wallpaperVideoView: CenterCropVideoSurfaceView
@@ -155,11 +132,7 @@ class DeskActivity : ScreenShapeActivity() {
     private lateinit var framebufferVideoContainer: FrameLayout
     private var framebufferStreaming = false
     private val hideTransportRunnable = Runnable { setTopControlsVisible(false) }
-    private var pendingWallpaperUri: Uri? = null
-    private val autoWallpaperDirectory = File("/sdcard/zyymeWallpaper")
-    private var autoWallpaperFiles = emptyList<File>()
-    private var autoWallpaperIndex = -1
-    private var currentAutoWallpaper: File? = null
+    private val wallpaperQueue = ClockWallpaperQueue.forStyle(ClockStyle.DESK)
     private var isUserSeeking = false
     private var systemNavigationDialogCount = 0
     private var confirmKeyDownCode = 0
@@ -310,10 +283,10 @@ class DeskActivity : ScreenShapeActivity() {
         lyricsEnabled = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
 
         grid.post {
+            loadWallpaper()
             sizePanels()
             applyConfiguredLayout()
-            loadWallpaper()
-            handleIntent(intent)
+                handleIntent(intent)
 
             // 计算一下实际的宽和高存起来
             val content = findViewById<View>(android.R.id.content)
@@ -336,6 +309,7 @@ class DeskActivity : ScreenShapeActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        (wallpaperView.drawable as? Animatable)?.start()
         handler.post(nonLyricsRefreshRunnable)
         startVideoWallpaper()
         setFramebufferStreaming(FramebufferFrameRenderer.isStreaming())
@@ -344,6 +318,7 @@ class DeskActivity : ScreenShapeActivity() {
 
     override fun onStop() {
         isActivityStarted = false
+        (wallpaperView.drawable as? Animatable)?.stop()
         handler.removeCallbacks(nonLyricsRefreshRunnable)
         handler.removeCallbacks(refreshRunnable)
         lyricsRefreshScheduled = false
@@ -473,7 +448,6 @@ class DeskActivity : ScreenShapeActivity() {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
             scheduleTransportHide()
         }
-        findViewById<View>(R.id.desk_menu).setOnClickListener { showDeskMenu() }
         prevButton.setOnClickListener {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
             scheduleTransportHide()
@@ -559,58 +533,9 @@ class DeskActivity : ScreenShapeActivity() {
         })
     }
 
-    private val deskSlotNames = arrayOf("左上角", "右上角", "左下角", "右下角")
-    private val deskContentNames = arrayOf("不显示", "时间日期", "播放控制", "待办事项", "置顶应用")
-
     private fun showDeskMenu() {
         setTopControlsVisible(false)
-        val nav = "快捷入口"
-        val wallpaper = "壁纸与显示"
-        val clock = "时间与歌词"
-        val widgets = "组件位置"
-        fun toggle(group: String, label: String, key: String, default: Boolean = false) = MaterialMenuEntry(
-            0, group, label, checked = MeSettings.isEnabled(this, key, default), settingKey = key)
-        val entries = mutableListOf(
-            MaterialMenuEntry(2, nav, "应用列表"),
-            MaterialMenuEntry(3, nav, "我的歌单"), MaterialMenuEntry(4, wallpaper, "设置壁纸"),
-        )
-        if (listAutoWallpaperFiles().size > 1) entries += MaterialMenuEntry(5, wallpaper, "下一张壁纸")
-        entries += listOf(toggle(wallpaper, "深色遮罩", MeSettings.KEY_DESK_MASK),
-            toggle(wallpaper, "屏幕常亮", MeSettings.KEY_DESK_KEEP_SCREEN_ON),
-            toggle(clock, "显示秒", MeSettings.KEY_SHOW_SECONDS),
-            toggle(clock, "24 小时制", MeSettings.KEY_T24, true),
-            toggle(clock, "显示歌词", MeSettings.KEY_LYRICS),
-            MaterialMenuEntry(6, clock, "歌词 / 信息位置", if (loadLyricsPosition() == LYRICS_NONE) "不显示" else "自动避让顶部组件"))
-        deskSlotNames.forEachIndexed { slot, label ->
-            entries += MaterialMenuEntry(20 + slot, widgets, label, slotContentName(slotValues[slot], deskContentNames))
-        }
-        MaterialMenuActivity.open(this, "大屏时钟菜单", entries, light = !useLightWallpaperText)
-    }
-
-    private fun showLyricsPositionDialog() {
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle("歌词/信息显示")
-            .setSingleChoiceItems(arrayOf("自动避让顶部组件", "不显示"),
-                if (loadLyricsPosition() == LYRICS_NONE) 1 else 0) { choiceDialog, selected ->
-                MeSettings.setInt(this, MeSettings.KEY_DESK_LYRICS_POSITION, if (selected == 1) LYRICS_NONE else LYRICS_ADAPTIVE)
-                applyConfiguredLayout()
-                choiceDialog.dismiss()
-            }
-            .create()
-        dialog.setCanceledOnTouchOutside(true)
-        showImmersiveDialog(dialog)
-    }
-
-    private fun showSlotContentDialog(slot: Int, slotName: String, contentNames: Array<String>) {
-        val dialog = MaterialAlertDialogBuilder(this)
-            .setTitle(slotName)
-            .setSingleChoiceItems(contentNames, slotContentChoice(slotValues[slot])) { choiceDialog, content ->
-                setSlotContent(slot, slotContentValue(content))
-                choiceDialog.dismiss()
-            }
-            .create()
-        dialog.setCanceledOnTouchOutside(true)
-        showImmersiveDialog(dialog)
+        ClockStyleSettingsActivity.open(this, ClockStyle.DESK, light = !useLightWallpaperText)
     }
 
     private fun returnToMain(toConsole: Boolean = false) {
@@ -625,45 +550,8 @@ class DeskActivity : ScreenShapeActivity() {
         startActivity(intent)
     }
 
-    private fun setSlotContent(slot: Int, content: Int) {
-        if (slot !in slotValues.indices ||
-            content !in setOf(CONTENT_NONE, CONTENT_TIME, CONTENT_PLAYER, CONTENT_TODO, CONTENT_PINNED_APPS)
-        ) return
-
-        if (content != CONTENT_NONE) {
-            slotValues.indices.filter { it != slot && slotValues[it] == content }
-                .forEach { slotValues[it] = CONTENT_NONE }
-        }
-        slotValues[slot] = content
-        saveSlotSettings()
-        sizePanels()
-        applyConfiguredLayout()
-        refreshPinnedApps()
-    }
-
     private fun loadSlotSettings() {
-        slotKeys.indices.forEach { index ->
-            val stored = MeSettings.getInt(this, slotKeys[index], defaultSlots[index])
-            // 3 was the old four-corner "歌词" value; it is now represented by the
-            // independent desk lyrics position setting.
-            slotValues[index] = if (stored == LEGACY_CONTENT_LYRICS) {
-                CONTENT_NONE
-            } else {
-                stored.coerceIn(CONTENT_NONE, CONTENT_PINNED_APPS)
-            }
-        }
-        normalizeSlots()
-    }
-
-    private fun normalizeSlots() {
-        for (content in listOf(CONTENT_TIME, CONTENT_PLAYER, CONTENT_TODO, CONTENT_PINNED_APPS)) {
-            val matches = slotValues.indices.filter { slotValues[it] == content }
-            matches.drop(1).forEach { slotValues[it] = CONTENT_NONE }
-        }
-    }
-
-    private fun saveSlotSettings() {
-        slotKeys.indices.forEach { MeSettings.setInt(this, slotKeys[it], slotValues[it]) }
+        slotValues = loadDeskSlots(this)
     }
 
     private fun applyConfiguredLayout() {
@@ -686,29 +574,6 @@ class DeskActivity : ScreenShapeActivity() {
         }
     }
 
-    private fun slotContentName(content: Int, names: Array<String>): String {
-        return names.getOrElse(slotContentChoice(content)) { names[0] }
-    }
-
-    private fun slotContentChoice(content: Int): Int {
-        return when (content) {
-            CONTENT_TIME -> 1
-            CONTENT_PLAYER -> 2
-            CONTENT_TODO -> 3
-            CONTENT_PINNED_APPS -> 4
-            else -> 0
-        }
-    }
-
-    private fun slotContentValue(choice: Int): Int {
-        return when (choice) {
-            1 -> CONTENT_TIME
-            2 -> CONTENT_PLAYER
-            3 -> CONTENT_TODO
-            4 -> CONTENT_PINNED_APPS
-            else -> CONTENT_NONE
-        }
-    }
 
     private class PinnedApp(val packageName: String, val name: String, val icon: Drawable)
 
@@ -930,8 +795,7 @@ class DeskActivity : ScreenShapeActivity() {
             bottom = (height - edge - dp(48)).coerceAtLeast(0)
             horizontal = maxOf(horizontal, screenShape.horizontalBandInset(top, (height - top - bottom).coerceAtLeast(0), dp(5)))
         }
-        val controlsEnd = screenShape.fitClockTopControls(findViewById(R.id.desk_exit), findViewById(R.id.desk_stop),
-            findViewById(R.id.desk_menu), groupStopWithMenu = true)
+        val controlsEnd = screenShape.fitClockTopControls(findViewById(R.id.desk_exit), findViewById(R.id.desk_stop))
         if (slotValues.take(2).any { it != CONTENT_NONE }) top = maxOf(top, controlsEnd + dp(4))
         grid.setSafePadding(horizontal, top, horizontal, bottom)
     }
@@ -994,153 +858,6 @@ class DeskActivity : ScreenShapeActivity() {
         }
     }
 
-    private fun chooseWallpaper() {
-        Toast.makeText(this, "将图片或MP4视频放到内置存储的zyymeWallpaper中可每小时随机轮换", Toast.LENGTH_LONG).show()
-        val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-            Intent.ACTION_OPEN_DOCUMENT
-        } else {
-            Intent.ACTION_GET_CONTENT
-        }
-        val intent = Intent(action).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                addCategory(Intent.CATEGORY_OPENABLE)
-            }
-            type = "*/*"
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/mp4"))
-            }
-        }
-        startActivityForResult(intent, REQUEST_PICK_WALLPAPER)
-    }
-
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == MaterialMenuActivity.REQUEST) {
-            if (resultCode == Activity.RESULT_OK) when (val action = data?.getIntExtra(MaterialMenuActivity.ACTION, 0)) {
-                2 -> openAppList()
-                3 -> startActivity(Intent(this, WebActivity::class.java).apply {
-                    putExtra(WebActivity.EXTRA_URL, "http://127.0.0.1:8080/playlist.html")
-                })
-                4 -> chooseWallpaper()
-                5 -> advanceAutoWallpaper()
-                6 -> showLyricsPositionDialog()
-                in 20..23 -> {
-                    val slot = (action ?: return) - 20
-                    showSlotContentDialog(slot, deskSlotNames[slot], deskContentNames)
-                }
-            }
-            return
-        }
-        if (requestCode == REQUEST_PICK_WALLPAPER && resultCode == Activity.RESULT_OK) {
-            val source = data?.data ?: return
-            pendingWallpaperUri = source
-            if (isMp4Wallpaper(source)) {
-                saveWallpaperUri(source, isVideo = true)
-            } else {
-                val mimeType = contentResolver.getType(source)
-                if (mimeType?.startsWith("video/") == true) {
-                    Toast.makeText(this, "视频壁纸仅支持MP4格式", Toast.LENGTH_LONG).show()
-                    pendingWallpaperUri = null
-                    return
-                }
-                tryCropWallpaper(source)
-            }
-        } else if (requestCode == REQUEST_CROP_WALLPAPER && resultCode == Activity.RESULT_OK) {
-            val cropped = File(cacheDir, "desk_crop.jpg")
-            if (cropped.exists() && cropped.length() > 0L) {
-                saveWallpaperFile(cropped)
-            } else {
-                pendingWallpaperUri?.let { saveWallpaperUri(it) }
-            }
-        }
-    }
-
-    private fun tryCropWallpaper(source: Uri) {
-        val cropped = File(cacheDir, "desk_crop.jpg")
-        if (cropped.exists()) cropped.delete()
-        val output = FileProvider.getUriForFile(this, "$packageName.fileprovider", cropped)
-        val cropIntent = Intent("com.android.camera.action.CROP").apply {
-            setDataAndType(source, "image/*")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-            putExtra("crop", "true")
-            putExtra("aspectX", resources.displayMetrics.widthPixels)
-            putExtra("aspectY", resources.displayMetrics.heightPixels)
-            putExtra("scale", true)
-            putExtra("return-data", false)
-            putExtra(MediaStore.EXTRA_OUTPUT, output)
-            putExtra("outputFormat", "JPEG")
-        }
-        val handlers = packageManager.queryIntentActivities(cropIntent, 0)
-        if (handlers.isEmpty()) {
-            saveWallpaperUri(source)
-            return
-        }
-        handlers.forEach {
-            grantUriPermission(
-                it.activityInfo.packageName,
-                output,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            )
-        }
-        try {
-            startActivityForResult(cropIntent, REQUEST_CROP_WALLPAPER)
-        } catch (_: Exception) {
-            saveWallpaperUri(source)
-        }
-    }
-
-    private fun isMp4Wallpaper(source: Uri): Boolean {
-        if (contentResolver.getType(source).equals("video/mp4", ignoreCase = true)) return true
-        val displayName = try {
-            contentResolver.query(source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
-        } catch (_: Exception) {
-            null
-        }
-        return (displayName ?: source.lastPathSegment).orEmpty().endsWith(".mp4", ignoreCase = true)
-    }
-
-    private fun saveWallpaperUri(source: Uri, isVideo: Boolean = false) {
-        Thread {
-            try {
-                val target = File(filesDir, if (isVideo) "desk.mp4" else "desk.jpg")
-                val temporary = File(filesDir, "${target.name}.tmp")
-                val input = contentResolver.openInputStream(source)
-                    ?: throw IllegalStateException("无法读取选择的壁纸")
-                input.use {
-                    FileOutputStream(temporary).use { output -> input.copyTo(output) }
-                }
-                check(temporary.renameTo(target)) { "无法保存壁纸" }
-                File(filesDir, if (isVideo) "desk.jpg" else "desk.mp4").delete()
-                handler.post { onWallpaperSaved() }
-            } catch (e: Exception) {
-                handler.post { Toast.makeText(this, "壁纸设置失败：${e.message}", Toast.LENGTH_LONG).show() }
-            }
-        }.start()
-    }
-
-    private fun saveWallpaperFile(source: File) {
-        Thread {
-            try {
-                val target = File(filesDir, "desk.jpg")
-                source.inputStream().use { input ->
-                    FileOutputStream(target).use { output -> input.copyTo(output) }
-                }
-                File(filesDir, "desk.mp4").delete()
-                handler.post { onWallpaperSaved() }
-            } catch (e: Exception) {
-                handler.post { Toast.makeText(this, "壁纸设置失败：${e.message}", Toast.LENGTH_LONG).show() }
-            }
-        }.start()
-    }
-
-    private fun onWallpaperSaved() {
-        pendingWallpaperUri = null
-        loadWallpaper()
-        Toast.makeText(this, "壁纸已设置", Toast.LENGTH_SHORT).show()
-    }
-
     private fun scheduleHourlyUpdates() {
         handler.removeCallbacks(hourlyUpdateRunnable)
         val remainder = System.currentTimeMillis() % HOUR_MILLIS
@@ -1158,95 +875,20 @@ class DeskActivity : ScreenShapeActivity() {
         }
     }
 
-    private fun listAutoWallpaperFiles(): List<File> {
-        return try {
-            if (!autoWallpaperDirectory.exists()) {
-                autoWallpaperDirectory.mkdirs()
-            }
-            if (!autoWallpaperDirectory.isDirectory) {
-                emptyList()
-            } else {
-                autoWallpaperDirectory.listFiles()
-                    ?.filter { it.isFile && isAutoWallpaperFile(it) }
-                    ?.sortedBy { it.name.lowercase(Locale.ROOT) }
-                    .orEmpty()
-            }
-        } catch (_: SecurityException) {
-            emptyList()
-        }
-    }
-
-    private fun isAutoWallpaperFile(file: File): Boolean {
-        return when (file.extension.lowercase(Locale.ROOT)) {
-            "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "mp4" -> true
-            else -> false
-        }
-    }
-
-    private fun hasSameAutoWallpaperFiles(files: List<File>): Boolean {
-        return files.map { it.absolutePath }.toSet() ==
-                autoWallpaperFiles.map { it.absolutePath }.toSet()
-    }
-
-    private fun shuffleAutoWallpaperFiles(files: List<File>, avoid: File? = null): List<File> {
-        val shuffled = files.shuffled().toMutableList()
-        if (avoid != null && shuffled.size > 1 && shuffled.first().absolutePath == avoid.absolutePath) {
-            shuffled[0] = shuffled[1].also { shuffled[1] = shuffled[0] }
-        }
-        return shuffled
-    }
-
     private fun advanceAutoWallpaper() {
-        val files = listAutoWallpaperFiles()
-        if (files.isEmpty()) {
-            autoWallpaperFiles = emptyList()
-            autoWallpaperIndex = -1
-            currentAutoWallpaper = null
-            loadWallpaper()
-            return
-        }
-
-        val previous = currentAutoWallpaper
-        if (!hasSameAutoWallpaperFiles(files) || autoWallpaperIndex !in autoWallpaperFiles.indices) {
-            autoWallpaperFiles = shuffleAutoWallpaperFiles(files, previous)
-            autoWallpaperIndex = 0
-        } else if (autoWallpaperIndex == autoWallpaperFiles.lastIndex) {
-            autoWallpaperFiles = shuffleAutoWallpaperFiles(files, previous)
-            autoWallpaperIndex = 0
-        } else {
-            autoWallpaperIndex++
-        }
-        currentAutoWallpaper = autoWallpaperFiles[autoWallpaperIndex]
+        wallpaperQueue.advance()
         loadWallpaper()
     }
 
-    private fun selectAutoWallpaper(): File? {
-        val files = listAutoWallpaperFiles()
-        if (files.isEmpty()) {
-            autoWallpaperFiles = emptyList()
-            autoWallpaperIndex = -1
-            currentAutoWallpaper = null
-            return null
-        }
-        if (!hasSameAutoWallpaperFiles(files) ||
-            currentAutoWallpaper == null || !currentAutoWallpaper!!.isFile
-        ) {
-            autoWallpaperFiles = shuffleAutoWallpaperFiles(files)
-            autoWallpaperIndex = 0
-            currentAutoWallpaper = autoWallpaperFiles[autoWallpaperIndex]
-        }
-        return currentAutoWallpaper
-    }
-
     private fun loadWallpaper() {
+        (wallpaperView.drawable as? Animatable)?.stop()
         wallpaperToneGeneration++
         releaseWallpaperPlayer()
         videoWallpaperFile = null
         wallpaperVideoView.visibility = View.GONE
         wallpaperView.visibility = View.VISIBLE
-        val auto = selectAutoWallpaper()
-        val savedVideo = File(filesDir, "desk.mp4")
-        val custom = auto ?: savedVideo.takeIf { it.isFile } ?: File(filesDir, "desk.jpg")
+        val auto = wallpaperQueue.current()
+        val custom = auto ?: savedClockWallpaper(filesDir)
         if (custom.extension.equals("mp4", ignoreCase = true)) {
             videoWallpaperFile = custom
             wallpaperView.setImageDrawable(null)
@@ -1263,6 +905,22 @@ class DeskActivity : ScreenShapeActivity() {
     private fun loadImageWallpaper(custom: File, fallbackToSaved: Boolean) {
         val width = wallpaperView.width.coerceAtLeast(resources.displayMetrics.widthPixels)
         val height = wallpaperView.height.coerceAtLeast(resources.displayMetrics.heightPixels)
+        if (Build.VERSION.SDK_INT >= 28 && custom.extension.equals("gif", ignoreCase = true)) {
+            val drawable = decodeAnimatedClockWallpaper(custom, width, height)
+            if (drawable != null) {
+                val lightText = decodeSampledFileSafely(custom, width, height)?.let { bitmap ->
+                    try { DeskWallpaperTone.prefersLightText(bitmap, width, height) }
+                    finally { bitmap.recycle() }
+                } ?: true
+                wallpaperView.setImageDrawable(drawable)
+                wallpaperView.visibility = View.VISIBLE
+                wallpaperBitmap?.recycle()
+                wallpaperBitmap = null
+                if (isActivityStarted) (drawable as Animatable).start()
+                applyWallpaperTone(lightText)
+                return
+            }
+        }
         try {
             val customBitmap = decodeSampledFileSafely(custom, width, height)
                 ?: if (fallbackToSaved) {
@@ -1602,7 +1260,7 @@ class DeskActivity : ScreenShapeActivity() {
         }
         playButton.styleIcon(onSurface, buttonInk)
         playButton.enlargeTransportGlyph(7)
-        listOf(R.id.desk_exit, R.id.desk_stop, R.id.desk_menu).forEach { id ->
+        listOf(R.id.desk_exit, R.id.desk_stop).forEach { id ->
             findViewById<ImageView>(id).styleIcon(onSurface, buttonInk, 4)
         }
         (progressView as WaveSeekBar).apply {
@@ -1733,21 +1391,6 @@ class DeskActivity : ScreenShapeActivity() {
         }
     }
 
-    private fun showImmersiveDialog(dialog: AlertDialog) {
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-        systemNavigationDialogCount++
-        dialog.setOnDismissListener {
-            systemNavigationDialogCount = (systemNavigationDialogCount - 1).coerceAtLeast(0)
-            if (systemNavigationDialogCount == 0) resetConfirmKeyLongPress()
-            setFullscreen()
-        }
-        dialog.show()
-        dialog.window?.let { dialogWindow ->
-            hideSystemBars(dialogWindow)
-            dialogWindow.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
-            dialogWindow.decorView.post { hideSystemBars(dialogWindow) }
-        }
-    }
 
     private fun setFullscreen() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

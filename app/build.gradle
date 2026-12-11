@@ -12,8 +12,8 @@ android {
         minSdk 14
         multiDexEnabled true
         targetSdk 32
-        versionCode 169
-        versionName "56.5"
+        versionCode 170
+        versionName "57.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -128,4 +128,46 @@ dependencies {
     implementation 'io.github.jaredmdobson:concentus:1.0.2'
     // JVM 单测里跑 org.json
     testImplementation 'org.json:json:20180813'
+}
+
+
+// ---------------------------------------------------------------------------
+// IDE-MODE-APK-MIRROR
+// 修复 Studio「运行 app 时出错：...outputs/apk/<flavor>/<type>/output-metadata.json 找不到」。
+// 原因：Studio 构建带 -Pandroid.injected.invoked.from.ide=true，AGP 7.1.2 这时把 APK 写到
+//   build/intermediates/apk/<flavor>/<type>/，普通命令行构建则写到 build/outputs/apk/<flavor>/<type>/；
+// 而 build/intermediates/apk_ide_redirect_file/<variant>/redirect.txt 由
+// create<Variant>ApkListingFileRedirect 生成后，只要它 UP-TO-DATE 就不会跟着模式改写，
+// 于是 Studio 按残留的旧路径去读清单文件 →「系统找不到指定的路径」。
+// 对策：assemble 之后把 APK 和 output-metadata.json 同时补齐到两个目录，
+// 无论 redirect.txt 指向哪一边都能命中；源目录自身跳过，不影响增量构建。
+// ---------------------------------------------------------------------------
+afterEvaluate {
+    android.applicationVariants.all { variant ->
+        def assembleTask = variant.assembleProvider.get()
+        if (assembleTask == null) return
+        assembleTask.doLast {
+            def flavor = variant.flavorName
+            def buildType = variant.buildType.name
+            def candidateDirs = [
+                    new File(project.buildDir, "outputs/apk/${flavor}/${buildType}"),
+                    new File(project.buildDir, "intermediates/apk/${flavor}/${buildType}")
+            ]
+            variant.outputs.each { out ->
+                def apk = out.outputFile
+                if (apk == null || !apk.isFile()) return
+                def srcDir = apk.parentFile
+                candidateDirs.each { dir ->
+                    if (dir.canonicalPath == srcDir.canonicalPath) return
+                    dir.mkdirs()
+                    project.copy {
+                        from srcDir
+                        include apk.name
+                        include 'output-metadata.json'
+                        into dir
+                    }
+                }
+            }
+        }
+    }
 }

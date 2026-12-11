@@ -1,5 +1,6 @@
 package com.zyyme.workdayalarmclock.applist
 
+import com.zyyme.workdayalarmclock.workdayDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -27,7 +28,6 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.ViewCompat
 import com.google.android.material.R.attr
 import com.google.android.material.color.DynamicColors
-import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.zyyme.workdayalarmclock.colorRole
 import com.zyyme.workdayalarmclock.materialStateLayer
 import com.zyyme.workdayalarmclock.styleIcon
@@ -193,7 +193,7 @@ class AppListActivity : ScreenShapeActivity() {
             "返回"
         )
 
-        MaterialAlertDialogBuilder(this)
+        workdayDialog(this)
             .setTitle(appInfo.name)
             .setItems(items) { _, which ->
                 when (which) {

@@ -1,9 +1,11 @@
 package com.zyyme.workdayalarmclock
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Path
+import android.graphics.Point
 import android.graphics.RectF
 import android.os.Build
 import android.view.Gravity
@@ -20,9 +22,12 @@ import kotlin.math.sqrt
 internal enum class ScreenMode(val id: Int, val label: String) {
     SQUARE(1, "方屏模式"), ROUND(2, "圆屏模式"), FLAT(3, "平切模式");
 
+    fun forWindow(width: Int, height: Int): ScreenMode =
+        if (this == ROUND && width != height) FLAT else this
+
     companion object {
         private const val APP_MODE = "app_screen_mode"
-        internal fun fromId(id: Int) = values().firstOrNull { it.id == id } ?: SQUARE
+        internal fun fromId(id: Int) = if (id == ROUND.id || id == FLAT.id) ROUND else SQUARE
         fun select(context: Context, mode: ScreenMode) = MeSettings.setInt(context, APP_MODE, mode.id)
         fun read(context: Context): ScreenMode = fromId(MeSettings.getInt(context, APP_MODE, SQUARE.id))
     }
@@ -92,7 +97,27 @@ internal class ScreenShapeLayout(context: Context) : FrameLayout(context) {
     private val outside = Path()
     private var gestureStartedInside = false
 
-    fun refresh() = update(ScreenMode.read(context), width, height)
+    fun refresh() = update(windowMode(width, height), width, height)
+
+    private fun windowMode(width: Int, height: Int): ScreenMode {
+        val selected = ScreenMode.read(context)
+        if (selected != ScreenMode.ROUND) return selected
+        val activity = context as? Activity ?: return selected.forWindow(width, height)
+        // The navigation bar may shorten the content on a square panel. Use the full
+        // window to choose the contour and the content dimensions to position it.
+        return when {
+            Build.VERSION.SDK_INT >= 30 -> activity.windowManager.currentWindowMetrics.bounds.let {
+                selected.forWindow(it.width(), it.height())
+            }
+            Build.VERSION.SDK_INT >= 24 && activity.isInMultiWindowMode -> selected.forWindow(width, height)
+            Build.VERSION.SDK_INT >= 17 -> {
+                val size = Point()
+                activity.windowManager.defaultDisplay.getRealSize(size)
+                selected.forWindow(size.x, size.y)
+            }
+            else -> selected.forWindow(width, height)
+        }
+    }
 
     private fun update(mode: ScreenMode, width: Int, height: Int) {
         if (geometry.mode == mode && geometry.width == width && geometry.height == height) return
@@ -120,7 +145,7 @@ internal class ScreenShapeLayout(context: Context) : FrameLayout(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        update(geometry.mode, w, h)
+        update(windowMode(w, h), w, h)
     }
 
     private val edgePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
@@ -179,36 +204,30 @@ internal fun ScreenShapeLayout.clockTopControlBand(smallClock: Boolean = false):
         (if (geometry.curved && geometry.width < context.dp(370)) 40 else 48))
     val gap = context.dp(8)
     val edge = context.dp(6)
-    val top = geometry.safeTop(context.dp(8), hit, hit * 3 + gap * 2, edge)
+    val top = geometry.safeTop(context.dp(8), hit, hit * 2 + gap, edge)
     val available = geometry.bandWidth(top.toFloat(), (top + hit).toFloat(), edge)
     val safeInset = if (geometry.curved) ((geometry.width - available) / 2).coerceAtLeast(edge) else 0
     return ClockTopControlBand(top, hit, gap, safeInset)
 }
 
-/** Keep exit, stop and menu in one safe band with separate touch targets. */
-internal fun ScreenShapeLayout.fitClockTopControls(left: View, stop: View, right: View,
-    groupStopWithMenu: Boolean = false, band: ClockTopControlBand = clockTopControlBand(),
-    cardWidth: Int? = null, circleInset: Int = 0, inwardOffset: Int = 0): Int {
+/** Place exit and stop in the two outer positions. */
+internal fun ScreenShapeLayout.fitClockTopControls(left: View, right: View,
+    band: ClockTopControlBand = clockTopControlBand(), cardWidth: Int? = null,
+    circleInset: Int = 0, inwardOffset: Int = 0): Int {
     val (top, hit, gap, safeInset) = band
     val defaultInset = if (geometry.curved) safeInset
         else resources.getDimensionPixelSize(R.dimen.clock_corner_button_inset)
-    val leftGutter = cardWidth?.let { (geometry.width - it) / 2 }
-    val rightGutter = cardWidth?.let { (geometry.width - it + 1) / 2 }
-    val maxInset = ((geometry.width - hit * 3 - gap * 2 + 1) / 2).coerceAtLeast(safeInset)
-    val leftInset = leftGutter?.let { (it - circleInset + inwardOffset).coerceIn(safeInset, maxInset) } ?: defaultInset
-    val rightInset = rightGutter?.let { (it - circleInset + inwardOffset).coerceIn(safeInset, maxInset) } ?: defaultInset
-    for (button in listOf(left, stop, right)) {
-        val side = when (button) {
-            left -> leftInset
-            stop -> if (groupStopWithMenu) rightInset + hit + gap else 0
-            else -> rightInset
-        }
+    val maxInset = ((geometry.width - hit * 2 - gap + 1) / 2).coerceAtLeast(safeInset)
+    for ((index, button) in listOf(left, right).withIndex()) {
+        val side = cardWidth?.let {
+            ((geometry.width - it + index) / 2 - circleInset + inwardOffset).coerceIn(safeInset, maxInset)
+        } ?: defaultInset
+        val gravity = (if (index == 0) {
+            if (cardWidth == null) Gravity.START else Gravity.LEFT
+        } else {
+            if (cardWidth == null) Gravity.END else Gravity.RIGHT
+        }) or Gravity.TOP
         val lp = button.layoutParams as FrameLayout.LayoutParams
-        val gravity = when (button) {
-            left -> if (cardWidth == null) Gravity.START else Gravity.LEFT
-            stop -> if (groupStopWithMenu) Gravity.END else Gravity.CENTER_HORIZONTAL
-            else -> if (cardWidth == null) Gravity.END else Gravity.RIGHT
-        } or Gravity.TOP
         if (lp.width == hit && lp.height == hit && lp.topMargin == top && lp.leftMargin == side &&
             lp.rightMargin == side && lp.gravity == gravity) continue
         lp.width = hit

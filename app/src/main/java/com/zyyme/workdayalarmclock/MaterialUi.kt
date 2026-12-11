@@ -44,6 +44,11 @@ internal fun Context.tonalSurface(amount: Float): Int = ColorUtils.blendARGB(
     colorRole(com.google.android.material.R.attr.colorPrimary), amount
 )
 
+internal fun Context.smallClockAccent(): Int = ColorUtils.blendARGB(
+    colorRole(com.google.android.material.R.attr.colorPrimary),
+    colorRole(com.google.android.material.R.attr.colorSecondary), .55f
+)
+
 internal fun Context.materialShape(color: Int, radius: Int) = MaterialShapeDrawable(
     ShapeAppearanceModel.builder().setAllCornerSizes(dp(radius).toFloat()).build()
 ).apply { fillColor = ColorStateList.valueOf(color) }
@@ -288,4 +293,13 @@ class WaveSeekBar @JvmOverloads constructor(context: Context, attrs: AttributeSe
         paint.style = Paint.Style.FILL
         canvas.drawCircle(origin + direction * played, tipY, context.dp(2).toFloat(), paint)
     }
+}
+
+internal fun dialogTitleAppearance(context: Context): Int =
+    if (ScreenMode.read(context) == ScreenMode.ROUND) R.style.TextAppearance_Workday_DialogTitle_Curved
+    else R.style.TextAppearance_Workday_DialogTitle
+
+internal fun workdayDialog(context: Context): com.google.android.material.dialog.MaterialAlertDialogBuilder {
+    val overlay = if (ScreenMode.read(context) == ScreenMode.ROUND) R.style.ThemeOverlay_Workday_AlertDialog_Curved else 0
+    return com.google.android.material.dialog.MaterialAlertDialogBuilder(context, overlay)
 }

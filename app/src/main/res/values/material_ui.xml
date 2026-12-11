@@ -1,12 +1,11 @@
 ﻿<resources xmlns:tools="http://schemas.android.com/tools">
     <dimen name="clock_corner_button_inset">20dp</dimen>
     <dimen name="console_shell_height">36dp</dimen>
+    <dimen name="dialog_title_text_size">20sp</dimen>
+    <dimen name="dialog_body_text_size">14sp</dimen>
+    <dimen name="clock_style_divider_width">1.5dp</dimen>
     <string name="clock_stop_playback">停止播放</string>
     <string name="clock_idle_title">工作咩</string>
-    <color name="small_clock_button">#7EDB7B</color>
-    <color name="small_clock_song_title">#C4E69E</color>
-    <color name="small_clock_button_ink">#162014</color>
-    <color name="small_clock_player_surface">#F2252A22</color>
 
     <style name="Theme.Workday.Material" parent="Theme.Material3.Dark.NoActionBar">
         <item name="colorPrimary">#C2E699</item>
@@ -28,7 +27,7 @@
         <item name="colorOutline">#939B89</item>
         <item name="android:colorBackground">?attr/colorSurface</item>
         <item name="android:windowBackground">?attr/colorSurface</item>
-        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Workday.CompactAlert</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Workday.AlertDialog</item>
         <item name="android:statusBarColor" tools:targetApi="l">?attr/colorSurface</item>
         <item name="android:navigationBarColor" tools:targetApi="l">?attr/colorSurface</item>
     </style>
@@ -53,17 +52,48 @@
         <item name="colorOutline">#72796B</item>
         <item name="android:colorBackground">?attr/colorSurface</item>
         <item name="android:windowBackground">?attr/colorSurface</item>
-        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Workday.CompactAlert</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.Workday.AlertDialog</item>
     </style>
 
     <style name="TextAppearance.Workday.CompactTitle" parent="TextAppearance.Material3.TitleSmall" />
 
-    <style name="ThemeOverlay.Workday.CompactAlert" parent="ThemeOverlay.Material3.MaterialAlertDialog">
-        <item name="materialAlertDialogTitleTextStyle">@style/MaterialAlertDialog.Workday.CompactTitle</item>
+    <style name="ThemeOverlay.Workday.AlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="android:windowCloseOnTouchOutside">true</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/MaterialAlertDialog.Workday.Title</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/MaterialAlertDialog.Workday.Body</item>
+        <item name="android:checkedTextViewStyle">@style/Widget.Workday.DialogChoice</item>
     </style>
 
-    <style name="MaterialAlertDialog.Workday.CompactTitle" parent="MaterialAlertDialog.Material3.Title.Text">
-        <item name="android:textAppearance">@style/TextAppearance.Workday.CompactTitle</item>
+    <style name="TextAppearance.Workday.DialogTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textSize">@dimen/dialog_title_text_size</item>
+    </style>
+
+    <style name="ThemeOverlay.Workday.AlertDialog.Curved">
+        <item name="materialAlertDialogTitleTextStyle">@style/MaterialAlertDialog.Workday.Title.Curved</item>
+    </style>
+
+    <style name="TextAppearance.Workday.DialogTitle.Curved">
+        <item name="android:textSize">17sp</item>
+    </style>
+
+    <style name="MaterialAlertDialog.Workday.Title.Curved">
+        <item name="android:textAppearance">@style/TextAppearance.Workday.DialogTitle.Curved</item>
+    </style>
+
+    <style name="TextAppearance.Workday.DialogBody" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">@dimen/dialog_body_text_size</item>
+    </style>
+
+    <style name="MaterialAlertDialog.Workday.Title" parent="MaterialAlertDialog.Material3.Title.Text">
+        <item name="android:textAppearance">@style/TextAppearance.Workday.DialogTitle</item>
+    </style>
+
+    <style name="MaterialAlertDialog.Workday.Body" parent="MaterialAlertDialog.Material3.Body.Text">
+        <item name="android:textAppearance">@style/TextAppearance.Workday.DialogBody</item>
+    </style>
+
+    <style name="Widget.Workday.DialogChoice" parent="Widget.Material3.CheckedTextView">
+        <item name="android:textAppearance">@style/TextAppearance.Workday.DialogBody</item>
     </style>
 
     <style name="Widget.Workday.ConsoleAction" parent="">

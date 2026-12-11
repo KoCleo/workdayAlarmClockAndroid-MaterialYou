@@ -1,0 +1,14 @@
+<component name="InspectionProjectProfileManager">
+  <profile version="1.0">
+    <option name="myName" value="Project Default" />
+    <!--
+      关闭 “Latest Gradle minor version” 检查。
+      原因：AS 2026.1.1 的 Gradle 插件在 OutdatedGradleVersionChecker 里调用
+      GradleJvmSupportMatrix.getLatestMinorGradleVersion(major) 时对空集合做 maxOrThrow；
+      本机从 download.jetbrains.com 拉到的 compatibility.json 已不含 Gradle 7.x（工程用的是 7.2），
+      导致每次 sync 直接抛 java.util.NoSuchElementException。
+      关掉该检查后 checkExecution 会提前 return，sync 不再崩溃。
+    -->
+    <inspection_tool class="LatestMinorVersion" enabled="false" level="WARNING" enabled_by_default="false" />
+  </profile>
+</component>

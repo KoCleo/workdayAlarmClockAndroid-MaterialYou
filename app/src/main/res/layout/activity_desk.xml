@@ -181,15 +181,11 @@
             android:layout_marginRight="@dimen/clock_corner_button_inset" android:scaleType="centerInside" android:contentDescription="返回控制台"
             app:srcCompat="@drawable/clock_back_rounded" />
         <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/desk_stop"
-            android:layout_width="48dp" android:layout_height="48dp" android:scaleType="centerInside"
-            android:contentDescription="@string/clock_stop_playback" app:srcCompat="@drawable/ui_stop"
-            android:layout_gravity="top|center_horizontal" android:layout_marginTop="8dp" />
-        <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/desk_menu"
             android:layout_width="48dp" android:layout_height="48dp" android:layout_gravity="top|end"
             android:layout_marginTop="8dp"
             android:layout_marginLeft="@dimen/clock_corner_button_inset"
-            android:layout_marginRight="@dimen/clock_corner_button_inset" android:scaleType="centerInside" android:contentDescription="大屏时钟菜单"
-            app:srcCompat="@drawable/menu_more_vert" />
+            android:layout_marginRight="@dimen/clock_corner_button_inset" android:scaleType="centerInside" android:contentDescription="@string/clock_stop_playback"
+            app:srcCompat="@drawable/ui_stop" />
     </FrameLayout>
 
     <FrameLayout android:id="@+id/desk_alarm_host" android:layout_width="0dp" android:layout_height="0dp"

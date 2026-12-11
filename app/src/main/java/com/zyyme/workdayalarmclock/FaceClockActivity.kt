@@ -1,0 +1,221 @@
+package com.zyyme.workdayalarmclock
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.media.AudioManager
+import android.media.SoundPool
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.GestureDetector
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import kotlin.math.abs
+
+class FaceClockActivity : ScreenShapeActivity() {
+    companion object {
+        private const val STYLE = "face_style"
+        internal var visible: FaceClockActivity? = null
+            private set
+
+        internal fun intent(context: Context, style: ClockStyle) =
+            Intent(context, FaceClockActivity::class.java).putExtra(STYLE, style.name)
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var face: FaceClockView
+    private lateinit var playbackOverlay: ClockPlayerOverlay
+    private var style = ClockStyle.FLIP
+    private var alarm = false
+    private var resumed = false
+    private var sound: SoundPool? = null
+    private var sample = 0
+    private var sampleLoaded = false
+    private var tickInterval = 60_000L
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            val now = System.currentTimeMillis()
+            face.updateTime(now)
+            if (sampleLoaded) sound?.play(sample, .24f, .24f, 0, 0, 1f)
+            postTick(now)
+        }
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        style = ClockStyle.fromName(savedInstanceState?.getString(STYLE))?.takeIf { it.isExtraFace } ?: intentStyle()
+        alarm = savedInstanceState?.getBoolean(DeskActivity.EXTRA_ALARM_MODE)
+            ?: intent.getBooleanExtra(DeskActivity.EXTRA_ALARM_MODE, false)
+        if (MeService.me == null) startService(Intent(this, MeService::class.java))
+        window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+        if (alarm) window.addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        val frame = FrameLayout(this)
+        face = FaceClockView(this)
+        frame.addView(face, FrameLayout.LayoutParams(-1, -1))
+        val controls = layoutInflater.inflate(R.layout.clock_player_overlay, frame, false) as FrameLayout
+        frame.addView(controls)
+        setContentView(frame)
+        playbackOverlay = ClockPlayerOverlay(this, controls,
+            alignPortraitEdges = { it.height > it.width || (it.mode == ScreenMode.SQUARE && it.width == it.height) },
+            useWidePortraitCard = { screenShape.geometry.height >= screenShape.geometry.width },
+            onExit = { leave(toConsole = true) }, onStopPlayback = ::endAlarm)
+        bindGestures()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        style = intentStyle()
+        alarm = intent.getBooleanExtra(DeskActivity.EXTRA_ALARM_MODE, false)
+        if (alarm) window.addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+        if (resumed) {
+            applyOptions()
+            if (alarm) playbackOverlay.show(keepVisible = true)
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(STYLE, style.name)
+        outState.putBoolean(DeskActivity.EXTRA_ALARM_MODE, alarm)
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = this
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        MeService.me?.restoreForeground()
+        if (!alarm) MeService.me?.requestNextWakeRefresh()
+        com.zyyme.workdayalarmclock.camera.AmbientBrightnessController.applyLatestTo(window)
+        applyOptions()
+        fullscreen()
+        if (alarm) playbackOverlay.show(keepVisible = true)
+    }
+
+    override fun onPause() {
+        resumed = false
+        handler.removeCallbacks(tick)
+        playbackOverlay.dismissImmediately()
+        releaseSound()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        if (visible === this) visible = null
+        super.onStop()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) fullscreen()
+    }
+
+    override fun onScreenOutlineChanged() {
+        if (!::face.isInitialized) return
+        face.updateOutline(screenShape.geometry)
+        playbackOverlay.fit()
+    }
+
+    override fun onBackPressed() {
+        if (!alarm && playbackOverlay.isVisible) playbackOverlay.hide()
+        else leave(toConsole = false)
+    }
+
+    internal fun endAlarm() {
+        if (!alarm) return
+        alarm = false
+        if (::playbackOverlay.isInitialized) playbackOverlay.resumeAutoHide()
+    }
+
+    private fun intentStyle() = ClockStyle.fromName(intent.getStringExtra(STYLE))?.takeIf { it.isExtraFace } ?: ClockStyle.FLIP
+
+    private fun applyOptions() {
+        val orientation = if (FaceOptions.enabled(this, style, FaceOptions.LANDSCAPE))
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (requestedOrientation != orientation) requestedOrientation = orientation
+        if (FaceOptions.enabled(this, style, FaceOptions.AWAKE)) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val palette = FaceOptions.palette(this, style)
+        face.configure(style, palette)
+        playbackOverlay.useFacePalette(palette)
+        val ticking = style == ClockStyle.ANALOG && FaceOptions.enabled(this, style, FaceOptions.TICK)
+        if (ticking && sound == null) loadSound() else if (!ticking) releaseSound()
+        tickInterval = if (ticking || FaceOptions.enabled(this, style, FaceOptions.SECONDS) ||
+            FaceOptions.choice(this, style, FaceOptions.OLED) != 0) 1000L else 60_000L
+        postTick(System.currentTimeMillis())
+    }
+
+    private fun postTick(now: Long) {
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, tickInterval - (now % tickInterval) + 8)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun loadSound() {
+        val pool = SoundPool(1, AudioManager.STREAM_MUSIC, 0)
+        sound = pool
+        pool.setOnLoadCompleteListener { owner, id, status ->
+            if (sound === owner && sample == id) sampleLoaded = status == 0
+        }
+        sample = pool.load(this, R.raw.face_tick, 1)
+    }
+
+    private fun releaseSound() {
+        sound?.release()
+        sound = null
+        sampleLoaded = false
+    }
+
+    private fun fullscreen() {
+        if (Build.VERSION.SDK_INT >= 19) window.decorView.systemUiVisibility =
+            View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+    }
+
+    private fun bindGestures() {
+        face.setOnClickListener { playbackOverlay.show(keepVisible = alarm) }
+        face.isFocusable = true
+        ViewCompat.replaceAccessibilityAction(face, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+            "打开表盘设置") { _, _ -> openFaceSettings(); true }
+        val gesture = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent) = true
+            override fun onSingleTapUp(e: MotionEvent): Boolean = face.performClick()
+            override fun onFling(first: MotionEvent, last: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                val dx = last.x - first.x
+                val dy = last.y - first.y
+                val threshold = dp(38)
+                if (dy < -threshold && abs(dy) > abs(dx) * 1.35f) {
+                    openFaceSettings()
+                    return true
+                }
+                return false
+            }
+        })
+        face.setOnTouchListener { _, event -> gesture.onTouchEvent(event) }
+    }
+
+    private fun openFaceSettings() = ClockStyleSettingsActivity.open(this, style)
+
+    private fun leave(toConsole: Boolean) {
+        val previous = intent.getStringExtra(HomeLauncherActivity.EXTRA_RETURN_PACKAGE)
+        if (!toConsole && !previous.isNullOrBlank()) {
+            if (!HomeLauncherActivity.revealPreviousTask(this, previous) &&
+                !HomeLauncherActivity.returnToPreviousApp(this, previous)) moveTaskToBack(true)
+        } else {
+            startActivity(Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            })
+            finish()
+        }
+    }
+}
