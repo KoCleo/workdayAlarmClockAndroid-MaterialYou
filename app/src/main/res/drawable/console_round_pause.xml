@@ -3,5 +3,5 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M16 19q-.825 0-1.412-.587T14 17V7q0-.825.588-1.412T16 5t1.413.588T18 7v10q0 .825-.587 1.413T16 19m-8 0q-.825 0-1.412-.587T6 17V7q0-.825.588-1.412T8 5t1.413.588T10 7v10q0 .825-.587 1.413T8 19" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M 16 19 q -0.825 0 -1.412 -0.587 T 14 17 V 7 q 0 -0.825 0.588 -1.412 T 16 5 t 1.413 0.588 T 18 7 v 10 q 0 0.825 -0.587 1.413 T 16 19 m -8 0 q -0.825 0 -1.412 -0.587 T 6 17 V 7 q 0 -0.825 0.588 -1.412 T 8 5 t 1.413 0.588 T 10 7 v 10 q 0 0.825 -0.587 1.413 T 8 19" />
 </vector>
