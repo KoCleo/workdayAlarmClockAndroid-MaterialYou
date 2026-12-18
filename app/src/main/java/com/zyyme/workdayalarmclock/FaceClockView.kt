@@ -237,22 +237,26 @@ internal class FaceClockView(context: Context) : View(context) {
         val numeralColor = ColorUtils.blendARGB(palette.surface, palette.muted, .90f)
 
         val portrait = outline.height > outline.width
-        if (portrait && showDivider) drawPortraitMarks(canvas, shortEdge, markerColor)
-        for (mark in 0 until 12) {
-            val cardinal = mark % 3 == 0
-            if (showNumbers && cardinal) continue
-            if (!cardinal && (portrait || !showDivider)) continue
-            val angle = mark * PI / 6
-            val dx = sin(angle).toFloat()
-            val dy = -cos(angle).toFloat()
-            val y = centerY + dy * verticalReach
-            val safeHalfWidth = (outline.halfWidth(y) - context.dp(9)).coerceAtLeast(0f)
-            val x = centerX + (dx * horizontalReach).coerceIn(-safeHalfWidth, safeHalfWidth)
-            val length = shortEdge * if (cardinal) .058f else .043f
-            paint.color = if (cardinal) numeralColor else markerColor
-            paint.strokeWidth = maxOf(1f, shortEdge * if (cardinal) .010f else .005f)
-            paint.strokeCap = Paint.Cap.ROUND
-            canvas.drawLine(x - dx * length * .65f, y - dy * length * .65f, x, y, paint)
+        if (!outline.curved && !portrait) {
+            drawSquareEdgeMarks(canvas, shortEdge, markerColor, numeralColor)
+        } else {
+            if (portrait && showDivider) drawPortraitMarks(canvas, shortEdge, markerColor)
+            for (mark in 0 until 12) {
+                val cardinal = mark % 3 == 0
+                if (showNumbers && cardinal) continue
+                if (!cardinal && (portrait || !showDivider)) continue
+                val angle = mark * PI / 6
+                val dx = sin(angle).toFloat()
+                val dy = -cos(angle).toFloat()
+                val y = centerY + dy * verticalReach
+                val safeHalfWidth = (outline.halfWidth(y) - context.dp(9)).coerceAtLeast(0f)
+                val x = centerX + (dx * horizontalReach).coerceIn(-safeHalfWidth, safeHalfWidth)
+                val length = shortEdge * if (cardinal) .058f else .043f
+                paint.color = if (cardinal) numeralColor else markerColor
+                paint.strokeWidth = maxOf(1f, shortEdge * if (cardinal) .010f else .005f)
+                paint.strokeCap = Paint.Cap.ROUND
+                canvas.drawLine(x - dx * length * .65f, y - dy * length * .65f, x, y, paint)
+            }
         }
         if (showNumbers) {
             label(canvas, "12", centerX, centerY - verticalReach, numeralSize, numeralColor, numeralFont)
@@ -278,6 +282,35 @@ internal class FaceClockView(context: Context) : View(context) {
         canvas.drawCircle(centerX, centerY, shortEdge * .024f, paint)
         paint.color = palette.surface
         canvas.drawCircle(centerX, centerY, shortEdge * .010f, paint)
+    }
+
+    private fun drawSquareEdgeMarks(canvas: Canvas, shortEdge: Float, markerColor: Int, cardinalColor: Int) {
+        val inset = shortEdge * .056f
+        val centerX = outline.cx
+        val centerY = outline.height / 2f
+        val halfWidth = centerX - inset
+        val halfHeight = centerY - inset
+        paint.strokeCap = Paint.Cap.ROUND
+
+        // Intersect each hour ray with a unit square, then map it onto the four screen edges.
+        // This keeps two minor marks on every edge even on a wide rectangular display.
+        for (mark in 0 until 12) {
+            val cardinal = mark % 3 == 0
+            if (if (cardinal) showNumbers else !showDivider) continue
+            val angle = mark * PI / 6
+            val dx = sin(angle).toFloat()
+            val dy = -cos(angle).toFloat()
+            val scale = maxOf(kotlin.math.abs(dx), kotlin.math.abs(dy))
+            val offsetX = dx / scale * halfWidth
+            val offsetY = dy / scale * halfHeight
+            val length = shortEdge * if (cardinal) .042f else .032f
+            // Use the actual screen-space ray so the line points at the pivot on rectangles too.
+            val innerFactor = 1f - length / kotlin.math.hypot(offsetX, offsetY)
+            paint.color = if (cardinal) cardinalColor else markerColor
+            paint.strokeWidth = maxOf(1f, shortEdge * if (cardinal) .008f else .005f)
+            canvas.drawLine(centerX + offsetX, centerY + offsetY,
+                centerX + offsetX * innerFactor, centerY + offsetY * innerFactor, paint)
+        }
     }
 
     private fun drawPortraitMarks(canvas: Canvas, shortEdge: Float, color: Int) {
