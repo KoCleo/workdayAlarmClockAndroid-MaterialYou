@@ -1,6 +1,7 @@
 package com.zyyme.workdayalarmclock
 
 import android.graphics.Color
+import android.util.TypedValue
 import androidx.core.view.ViewCompat
 import android.view.LayoutInflater
 import android.view.View
@@ -11,6 +12,7 @@ import androidx.recyclerview.widget.RecyclerView
 
 /** 待播放列表适配器：DeskActivity 和 ClockActivity 共用 */
 class PlayQueueAdapter(
+    private val textSizeSp: Float = 15f,
     private val onClick: (PlayQueueItem) -> Unit
 ) : RecyclerView.Adapter<PlayQueueAdapter.Holder>() {
 
@@ -68,6 +70,7 @@ class PlayQueueAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         val current = item.index == firstIndex
+        holder.name.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
         holder.name.text = if (item.name.isNotEmpty()) item.name else "歌曲 #${item.index}"
         holder.name.isSelected = current
         val ink = if (current) selectedInk else this.ink

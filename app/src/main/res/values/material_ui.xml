@@ -1,11 +1,11 @@
-﻿<resources xmlns:tools="http://schemas.android.com/tools">
+<resources xmlns:tools="http://schemas.android.com/tools">
     <dimen name="clock_corner_button_inset">20dp</dimen>
     <dimen name="console_shell_height">36dp</dimen>
     <dimen name="dialog_title_text_size">20sp</dimen>
     <dimen name="dialog_body_text_size">14sp</dimen>
     <dimen name="clock_style_divider_width">1.5dp</dimen>
     <string name="clock_stop_playback">停止播放</string>
-    <string name="clock_queue_hint">点击音乐标题可打开播放列表</string>
+    <string name="clock_queue_hint">点击音乐标题可展开播放列表</string>
     <string name="clock_queue_close">关闭播放列表</string>
     <string name="clock_idle_title">工作咩</string>
 

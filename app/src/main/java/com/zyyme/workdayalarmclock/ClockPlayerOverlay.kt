@@ -6,6 +6,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import android.os.Handler
 import android.os.Looper
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -63,7 +64,13 @@ internal class ClockPlayerOverlay(
     private val queueStatus = findViewById<TextView>(R.id.clock_queue_status)
     private val queueBack = findViewById<ImageView>(R.id.clock_queue_back)
     private val queueLike = findViewById<ImageView>(R.id.clock_queue_like)
-    private val queueAdapter = PlayQueueAdapter { item -> PlayQueueStore.jump(item.index) }
+    /** Large-screen devices (tablets, TV-sized panels) get a roomier transport card and queue. */
+    private val largeScreen: Boolean
+        get() = host.resources.configuration.smallestScreenWidthDp >= 480
+
+    private val queueAdapter = PlayQueueAdapter(if (largeScreen) 17f else 15f) { item ->
+        PlayQueueStore.jump(item.index)
+    }
     private val queueListener = object : PlayQueueStore.Listener {
         override fun onQueueChanged() = refreshQueue()
     }
@@ -109,20 +116,24 @@ internal class ClockPlayerOverlay(
         val shape = screenShape.geometry
         if (shape.width <= 0 || shape.height <= 0) return
         val overlay = playerPanel.layoutParams as FrameLayout.LayoutParams
+        val large = largeScreen
         if (queueOpen) {
             // The transport card changes the panel padding to fit its controls. The queue has a
             // header instead, so give it its own balanced padding; the card path restores its
             // padding through placeTransportCard when the queue closes.
-            playerPanel.setPadding(dp(16), dp(8), dp(16), dp(8))
+            val hPad = dp(if (large) 20 else 16)
+            val vPad = dp(if (large) 12 else 8)
+            playerPanel.setPadding(hPad, vPad, hPad, vPad)
             inlinePlayer?.let {
                 fitInlineQueue(shape, overlay, it)
                 playerPanel.layoutParams = overlay
                 return
             }
             val edge = dp(8)
-            val height = minOf(dp(400), (shape.height * if (shape.curved) .74f else .83f).toInt())
-                .coerceAtLeast(1)
-            val idealWidth = minOf(dp(420), shape.width - edge * 2).coerceAtLeast(1)
+            val height = minOf(dp(if (large) 500 else 400),
+                (shape.height * if (shape.curved) .74f else .83f).toInt()
+            ).coerceAtLeast(1)
+            val idealWidth = minOf(dp(if (large) 520 else 420), shape.width - edge * 2).coerceAtLeast(1)
             val top = shape.safeTop((shape.cy - height / 2f).toInt(), height, idealWidth, edge)
             overlay.width = minOf(idealWidth, shape.bandWidth(top.toFloat(), (top + height).toFloat(), edge)).coerceAtLeast(1)
             overlay.height = height
@@ -139,19 +150,27 @@ internal class ClockPlayerOverlay(
         val alignEdges = alignPortraitEdges(shape)
         val circleInset = dp(TOP_ACTION_CIRCLE_INSET_DP)
         val compact = shape.height < dp(330)
+        val roomy = large && !compact
         val widePortrait = useWidePortraitCard() && shape.height > dp(460)
         val maxWidth = if (alignEdges) shape.width - 2 * (topBand.safeInset + circleInset) else shape.width
-        overlay.width = minOf(dp(if (widePortrait) 320 else 280), shape.width - dp(16), maxWidth)
+        val cardWidth = when {
+            roomy -> if (widePortrait) 400 else 360
+            widePortrait -> 320
+            else -> 280
+        }
+        overlay.width = minOf(dp(cardWidth), shape.width - dp(16), maxWidth)
             .coerceAtLeast(1)
         val progress = findViewById<View>(R.id.sb_music_progress)
         val progressParams = progress.layoutParams as LinearLayout.LayoutParams
-        progressParams.height = dp(if (compact) 22 else 28)
-        progressParams.topMargin = dp(if (compact) 7 else 11)
+        progressParams.height = dp(when { roomy -> 34; compact -> 22; else -> 28 })
+        progressParams.topMargin = dp(when { roomy -> 13; compact -> 7; else -> 11 })
         progress.layoutParams = progressParams
         val showProgress = progress.visibility == View.VISIBLE
         shape.placeTransportCard(playerPanel, playButton, overlay, topBand.bottom + dp(4), compact,
             anchor = if (shape.mode == ScreenMode.SQUARE || showProgress) TransportCardAnchor.BOTTOM else TransportCardAnchor.CENTER,
-            bottomSpace = dp(14), bottomPadding = if (showProgress) dp(if (compact) 10 else 14) else null)
+            bottomSpace = dp(if (roomy) 18 else 14),
+            bottomPadding = if (showProgress) dp(when { roomy -> 18; compact -> 10; else -> 14 }) else null,
+            large = roomy)
         playerPanel.layoutParams = overlay
         // Use the fitted card as the reference for the portrait button gutters.
         screenShape.fitClockTopControls(left, stop,
@@ -171,10 +190,12 @@ internal class ClockPlayerOverlay(
         host.screenShape.getLocationInWindow(screenLocation)
         val x = anchorLocation[0] - screenLocation[0]
         val y = anchorLocation[1] - screenLocation[1]
+        val large = largeScreen
         val edge = dp(8)
-        val height = minOf(dp(400), (shape.height * .72f).toInt()).coerceAtLeast(1)
+        val height = minOf(dp(if (large) 500 else 400), (shape.height * .72f).toInt()).coerceAtLeast(1)
         val preferredTop = if (fromBottom) y + anchor.height - height else y
-        val desiredWidth = maxOf(dp(300), anchor.width + dp(24)).coerceAtMost(minOf(dp(420), shape.width))
+        val desiredWidth = maxOf(dp(if (large) 340 else 300), anchor.width + dp(if (large) 32 else 24))
+            .coerceAtMost(minOf(dp(if (large) 520 else 420), shape.width))
         val top = shape.safeTop(preferredTop, height, minOf(desiredWidth, dp(200)), edge)
         val available = shape.bandWidth(top.toFloat(), (top + height).toFloat(), edge)
         val width = minOf(desiredWidth, available).coerceAtLeast(1)
@@ -194,6 +215,10 @@ internal class ClockPlayerOverlay(
         playerPanel.isClickable = true
         tvSongName.setOnClickListener { openQueue() }
         tvSongName.isFocusable = true
+        if (largeScreen) {
+            tvSongName.setTextSize(TypedValue.COMPLEX_UNIT_SP, 25f)
+            findViewById<TextView>(R.id.clock_queue_title).setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        }
         if (inlinePlayer != null) queueBack.contentDescription = host.getString(R.string.clock_queue_close)
         queueBack.setOnClickListener { handleBack() }
         queueLike.setOnClickListener { MeService.me?.toGo("like") }

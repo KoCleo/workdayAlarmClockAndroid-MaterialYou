@@ -172,11 +172,11 @@ internal fun ImageView.enlargeTransportGlyph(padding: Int = 7) {
 
 /** Give the transport buttons room without narrowing their press targets on compact screens. */
 internal fun LinearLayout.spaceTransportCard(play: View, cardWidth: Int, compact: Boolean = false,
-    bottomPadding: Int? = null) {
+    bottomPadding: Int? = null, large: Boolean = false) {
     val controls = play.parent as LinearLayout
-    val desiredSide = context.dp(if (compact) 50 else 58)
-    val desiredPlay = context.dp(if (compact) 56 else 64)
-    val minimumGap = context.dp(6)
+    val desiredSide = context.dp(if (large) 72 else if (compact) 50 else 58)
+    val desiredPlay = context.dp(if (large) 80 else if (compact) 56 else 64)
+    val minimumGap = context.dp(if (large) 8 else 6)
     val scale = minOf(1f, cardWidth.toFloat() / (desiredSide * 2 + desiredPlay + minimumGap * 2))
     val normalSize = (desiredSide * scale).toInt().coerceAtLeast(1)
     val playSize = (desiredPlay * scale).toInt().coerceAtLeast(1)
@@ -187,14 +187,16 @@ internal fun LinearLayout.spaceTransportCard(play: View, cardWidth: Int, compact
     }
     val row = (controls.layoutParams as LinearLayout.LayoutParams)
     row.height = playSize
-    row.topMargin = context.dp(if (compact) 10 else 17)
+    row.topMargin = context.dp(if (large) 21 else if (compact) 10 else 17)
     controls.layoutParams = row
     val required = normalSize * 2 + playSize
-    val sidePadding = ((cardWidth - required - minimumGap * 2) / 4).coerceIn(0, context.dp(16))
-    setPadding(sidePadding, context.dp(if (compact) 16 else 30), sidePadding, bottomPadding ?: context.dp(if (compact) 20 else 34))
+    val sidePadding = ((cardWidth - required - minimumGap * 2) / 4).coerceIn(0, context.dp(if (large) 20 else 16))
+    setPadding(sidePadding, context.dp(if (large) 34 else if (compact) 16 else 30), sidePadding,
+        bottomPadding ?: context.dp(if (large) 40 else if (compact) 20 else 34))
     val availableGap = ((cardWidth - sidePadding * 2 - required) / 2).coerceAtLeast(0)
     // Keep the transport row slightly narrower than the seek bar.
-    val gap = (availableGap - context.dp(15)).coerceIn(minOf(minimumGap, availableGap), context.dp(30))
+    val gap = (availableGap - context.dp(if (large) 18 else 15))
+        .coerceIn(minOf(minimumGap, availableGap), context.dp(if (large) 40 else 30))
     play.layoutParams = (play.layoutParams as LinearLayout.LayoutParams).apply {
         leftMargin = gap
         rightMargin = gap

@@ -352,11 +352,11 @@ internal enum class TransportCardAnchor { TOP, CENTER, BOTTOM }
 /** Measure the actual card (including any visible progress labels) before choosing its safe band. */
 internal fun ScreenOutline.placeTransportCard(panel: android.widget.LinearLayout, play: View,
     params: FrameLayout.LayoutParams, topClearance: Int, compact: Boolean, anchor: TransportCardAnchor,
-    bottomSpace: Int = 0, bottomPadding: Int? = null) {
+    bottomSpace: Int = 0, bottomPadding: Int? = null, large: Boolean = false) {
     val maxWidth = params.width.coerceAtLeast(1)
     val edge = panel.context.dp(5)
-    panel.spaceTransportCard(play, maxWidth, compact, bottomPadding)
-    val minWidth = minOf(maxWidth, panel.context.dp(if (compact) 152 else 172))
+    panel.spaceTransportCard(play, maxWidth, compact, bottomPadding, large)
+    val minWidth = minOf(maxWidth, panel.context.dp(if (large) 220 else if (compact) 152 else 172))
     panel.measure(View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.EXACTLY),
         View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
     val cardHeight = panel.measuredHeight
@@ -366,5 +366,5 @@ internal fun ScreenOutline.placeTransportCard(panel: android.widget.LinearLayout
         TransportCardAnchor.BOTTOM -> height - cardHeight - bottomSpace
     }
     fitCard(params, preferred, cardHeight, maxWidth, minWidth, edge, minimumTop = topClearance)
-    panel.spaceTransportCard(play, params.width, compact, bottomPadding)
+    panel.spaceTransportCard(play, params.width, compact, bottomPadding, large)
 }

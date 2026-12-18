@@ -24,6 +24,7 @@ import android.text.Editable
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.text.method.ScrollingMovementMethod
+import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
@@ -1161,28 +1162,35 @@ class DeskActivity : ScreenShapeActivity() {
         val shape = screenShape.geometry
         // The control row uses weighted cells, so even a very narrow curved slot keeps all three buttons.
         val compact = shape.height in 1 until dp(330) || shape.width in 1 until dp(420)
+        val large = !compact && resources.configuration.smallestScreenWidthDp >= 480
         val available = (shape.width - grid.paddingLeft - grid.paddingRight).takeIf { it > 0 }
             ?: resources.displayMetrics.widthPixels
-        val width = minOf(available / 2, dp(174)).coerceAtLeast(1)
+        val width = minOf(available / 2, dp(if (large) 220 else 174)).coerceAtLeast(1)
         val controls = controlsView as LinearLayout
-        val controlHeight = dp(if (compact) 34 else 52)
+        val controlHeight = dp(if (compact) 34 else if (large) 62 else 52)
         for (index in 0 until controls.childCount) {
             val button = controls.getChildAt(index)
-            val height = if (button === playButton) controlHeight else dp(if (compact) 30 else 42)
+            val height = if (button === playButton) controlHeight else dp(if (compact) 30 else if (large) 50 else 42)
             button.layoutParams = LinearLayout.LayoutParams(0, height, if (button === playButton) 1.2f else 1f)
         }
         controls.layoutParams = (controls.layoutParams as LinearLayout.LayoutParams).apply {
             height = controlHeight
-            topMargin = dp(if (compact) 4 else 8)
+            topMargin = dp(if (compact) 4 else if (large) 10 else 8)
         }
-        echoRowView.layoutParams = echoRowView.layoutParams.apply { height = dp(if (compact) 19 else 26) }
+        echoRowView.layoutParams = echoRowView.layoutParams.apply {
+            height = dp(if (compact) 19 else if (large) 32 else 26)
+        }
+        echoView.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (large) 18f else 14f)
+        listOf(positionView, durationView).forEach {
+            it.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (large) 13f else 11f)
+        }
         // End the visible track near the outside edges of the previous/next glyphs.
         val sideCellWidth = width / 3.2f
         val trackInset = (sideCellWidth * .24f).toInt()
         progressView.setPadding(trackInset, 0, trackInset, 0)
         progressView.layoutParams = (progressView.layoutParams as LinearLayout.LayoutParams).apply {
-            height = dp(if (compact) 14 else 22)
-            topMargin = dp(if (compact) 2 else 4)
+            height = dp(if (compact) 14 else if (large) 28 else 22)
+            topMargin = dp(if (compact) 2 else if (large) 6 else 4)
         }
         progressTimesView.setPadding(trackInset, 0, trackInset, 0)
         playerPanel.setPadding(0, 0, 0, 0)
