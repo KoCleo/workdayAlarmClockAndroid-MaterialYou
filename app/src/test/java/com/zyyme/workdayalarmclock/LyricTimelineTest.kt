@@ -23,7 +23,9 @@ class LyricTimelineTest {
     @Test fun songProtocolAcceptsLegacyAndSourceQualifiedIds() {
         assertEquals(LyricSong("123", "netease"), LyricSong.fromProtocol("123"))
         assertEquals(LyricSong("123", "netease"), LyricSong.fromProtocol(" 123  netease "))
-        assertFalse(checkNotNull(LyricSong.fromProtocol("123 qq")).supportsLyrics)
+        assertEquals(LyricSong("003xx29F3fPWK2", "qq"), LyricSong.fromProtocol("003xx29F3fPWK2 qq"))
+        assertTrue(checkNotNull(LyricSong.fromProtocol("A01_2 kugou")).supportsLyrics)
+        assertFalse(checkNotNull(LyricSong.fromProtocol("123 other")).supportsLyrics)
         assertNull(LyricSong.fromProtocol("-1 netease"))
         assertNull(LyricSong.fromProtocol(""))
     }

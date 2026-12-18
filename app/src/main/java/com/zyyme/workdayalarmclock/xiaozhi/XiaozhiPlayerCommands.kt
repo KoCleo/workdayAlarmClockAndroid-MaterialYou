@@ -8,6 +8,7 @@ package com.zyyme.workdayalarmclock.xiaozhi
  *
  * - `1key` 播放默认歌单
  * - `playmusic {歌曲id}`
+ * - `search {关键词}`
  * - `playlist {歌单id}`
  * - `play {音频url}`
  * - `pause` / `resume` / `stop`
@@ -17,6 +18,7 @@ package com.zyyme.workdayalarmclock.xiaozhi
  * - `alarmlist` 查闹钟
  * - `alarmadd {HHmm} {类型,类型}` / `alarmdel {HHmm} {类型,类型}`
  * - `nowplay` 查当前播放的歌名
+ * - `like` 收藏当前播放的歌曲
  */
 object XiaozhiPlayerCommands {
 
@@ -24,6 +26,7 @@ object XiaozhiPlayerCommands {
     private const val MAX_STOP_MINUTES = 1440
 
     private const val MAX_ID_LENGTH = 64
+    private const val MAX_KEYWORD_LENGTH = 64
     private const val MAX_URL_LENGTH = 2048
     private const val MAX_ALARM_TYPES_LENGTH = 64
 
@@ -34,7 +37,7 @@ object XiaozhiPlayerCommands {
         if (parts.isEmpty()) return null
         val keyword = parts[0].lowercase()
         return when (keyword) {
-            "1key", "pause", "resume", "volp", "volm", "next", "prev", "alarmlist", "nowplay" ->
+            "1key", "pause", "resume", "volp", "volm", "next", "prev", "alarmlist", "nowplay", "like" ->
                 if (parts.size == 1) keyword else null
 
             "stop" -> when (parts.size) {
@@ -62,6 +65,13 @@ object XiaozhiPlayerCommands {
                 if (parts.size != 2) return null
                 val url = parts[1]
                 if (!isHttpUrl(url)) null else "play $url"
+            }
+
+            // 关键词是模型给的任意文本：多词按单空格拼回去，只限长度、挡掉控制字符
+            "search" -> {
+                if (parts.size < 2) return null
+                val searchKeyword = parts.drop(1).joinToString(" ")
+                if (!isSafeKeyword(searchKeyword)) null else "search $searchKeyword"
             }
 
             "alarmadd", "alarmdel" -> {
@@ -101,6 +111,15 @@ object XiaozhiPlayerCommands {
         for (c in id) {
             val ok = (c in '0'..'9') || (c in 'a'..'z') || (c in 'A'..'Z') || c == '_' || c == '-'
             if (!ok) return false
+        }
+        return true
+    }
+
+    /** 搜索关键词：空、超长、带控制字符都不收 */
+    private fun isSafeKeyword(keyword: String): Boolean {
+        if (keyword.isEmpty() || keyword.length > MAX_KEYWORD_LENGTH) return false
+        for (c in keyword) {
+            if (c < ' ' || c == '\u007f') return false
         }
         return true
     }

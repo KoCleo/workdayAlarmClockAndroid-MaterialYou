@@ -18,71 +18,124 @@ object MeSettings {
     const val KEY_START_ON_BOOT = "start_on_boot"
     private const val LEGACY_KEY_DISABLE = "disable"
     const val KEY_NO_SCREEN = "no_screen"
+    // 时钟模式
     const val KEY_CLOCK = "clock"
-    const val KEY_CLOCK_SHRINK = "clock_shrink"
     const val KEY_CLOCK_STYLE = "clock_style"
     const val KEY_DESK_CLOCK = "desk_clock"
     const val KEY_SHOW_SECONDS = "show_seconds"
     private const val LEGACY_KEY_HIDE_SECONDS = "tss"
     const val KEY_T24 = "t24"
+    // 时钟亮色主题
     const val KEY_WHITE = "white"
+    // 显示歌词
     const val KEY_LYRICS = "lyrics"
+    // 锁定横屏
     const val KEY_LANDSCAPE = "landscape"
+    // 强制竖屏布局
     const val KEY_VERTICAL = "vertical"
+    // 强制圆屏布局
     const val KEY_ROUND = "round"
     /** 电子徽章模式：全屏壁纸与顶部小号时钟。 */
     const val KEY_BADGE_MODE = "badge_mode"
+    // 缩小时钟：0 关，1~10 表示时间/日期各占可用高度的 1/(N+2)
+    const val KEY_CLOCK_SHRINK = "clock_shrink"
+    // 开机开热点（辅助功能）
     const val KEY_AP = "ap"
+    // 自动回到时钟
     const val KEY_AUTO_BACK_CLOCK = "auto_back_clock"
+    // 通知转发地址
     const val KEY_NOTIFICATION_FORWARD_URL = "notification_forward_url"
+    // 仅息屏时转发通知
     const val KEY_NOTIFICATION_FORWARD_SCREEN_OFF_ONLY = "notification_forward_screen_off_only"
+    // 通知转发黑名单（逗号分隔）
     const val KEY_NOTIFICATION_FORWARD_BLACKLIST = "notification_forward_blacklist"
+    // 待办接口地址
     const val KEY_TODO_URL = "todo_url"
+    // 按键绑定（Json看README）
     const val KEY_KEY_BINDINGS = "key_bindings"
+    // IP摄像头
     const val KEY_CAMERA_SERVER = "camera_server"
+    // 作为电脑音箱
     const val KEY_COMPUTER_SPEAKER = "computer_speaker"
+    // 摄像头密码
     const val KEY_CAMERA_PASSWORD = "camera_password"
+    // 摄像头自动亮度
     const val KEY_CAMERA_AUTO_BRIGHTNESS = "camera_auto_brightness"
+    // 档位0系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_0 = "camera_brightness_0"
+    // 档位1系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_1 = "camera_brightness_1"
+    // 档位2系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_2 = "camera_brightness_2"
+    // 档位3系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_3 = "camera_brightness_3"
+    // 档位4系统亮度（0-255）
     const val KEY_CAMERA_BRIGHTNESS_4 = "camera_brightness_4"
+    // 档位0关闭屏幕
     const val KEY_CAMERA_CLOSE_SCREEN = "camera_close_screen"
+    // 档位1关闭屏幕
     const val KEY_CAMERA_CLOSE_SCREEN_LEVEL_1 = "camera_close_screen_level_1"
+    // 保持亮屏时仍关闭屏幕
     const val KEY_CAMERA_CLOSE_SCREEN_KEEP_SCREEN_ON = "camera_close_screen_keep_screen_on"
+    // 自动亮屏档位（0-4，0不开）
     const val KEY_CAMERA_AUTO_WAKE_LEVEL = "camera_auto_wake_level"
+    // 自动亮度调节间隔
     const val KEY_CAMERA_BRIGHTNESS_INTERVAL = "camera_brightness_interval"
+    // 人脸识别
     const val KEY_CAMERA_FACE_WAKE = "camera_face_wake"
+    // 大屏时钟遮罩
     const val KEY_DESK_MASK = "desk_mask"
     const val KEY_DESK_KEEP_SCREEN_ON = "desk_keep_screen_on"
+    // 大屏时钟左上角内容（0-5）
     const val KEY_DESK_SLOT_TOP_LEFT = "desk_slot_top_left"
+    // 大屏时钟右上角内容
     const val KEY_DESK_SLOT_TOP_RIGHT = "desk_slot_top_right"
+    // 大屏时钟左下角内容
     const val KEY_DESK_SLOT_BOTTOM_LEFT = "desk_slot_bottom_left"
+    // 大屏时钟右下角内容
     const val KEY_DESK_SLOT_BOTTOM_RIGHT = "desk_slot_bottom_right"
+    // 大屏时钟歌词位置（0-1）
     const val KEY_DESK_LYRICS_POSITION = "desk_lyrics_position"
 
-    // 小智AI 语音对话
+
+    // 小智AI总开关
     const val KEY_XIAOZHI = "xiaozhi"
+    // 小智OTA地址
     const val KEY_XIAOZHI_OTA_URL = "xiaozhi_ota_url"
+    // 小智WebSocket地址
     const val KEY_XIAOZHI_WS_URL = "xiaozhi_ws_url"
+    // 小智Token
     const val KEY_XIAOZHI_TOKEN = "xiaozhi_token"
+    // 小智设备MAC
     const val KEY_XIAOZHI_DEVICE_MAC = "xiaozhi_device_mac"
+    // 小智Client ID
     const val KEY_XIAOZHI_CLIENT_ID = "xiaozhi_client_id"
+    // 小智模式（auto）
     const val KEY_XIAOZHI_MODE = "xiaozhi_mode"
+    // 小智自动继续对话
     const val KEY_XIAOZHI_AUTO_CONTINUE = "xiaozhi_auto_continue"
+    // 小智静默超时（秒）
     const val KEY_XIAOZHI_SILENCE_TIMEOUT = "xiaozhi_silence_timeout"
+    // 小智对话时暂停音乐
     const val KEY_XIAOZHI_PAUSE_MEDIA = "xiaozhi_pause_media"
+    // 小智麦克风降噪
     const val KEY_XIAOZHI_MIC_DENOISE = "xiaozhi_mic_denoise"
     // 小智自动增益（上行响度均衡）
     const val KEY_XIAOZHI_AUTO_GAIN = "xiaozhi_auto_gain"
     // 小智 AI降噪（插件里的 GTCRN 模型）
     const val KEY_XIAOZHI_AI_DENOISE = "xiaozhi_ai_denoise"
     const val KEY_XIAOZHI_ALLOW_PHOTO = "xiaozhi_allow_photo"
+    // 小智语音唤醒
     const val KEY_XIAOZHI_VOICEWAKE = "xiaozhi_voicewake"
+    // 小智说话打断
     const val KEY_XIAOZHI_TALK_INTERRUPT = "xiaozhi_talk_interrupt"
+    // 触发智能启停：/ai、语音AI、停止键 按会话状态决定 唤醒/结束/打断
+    const val KEY_XIAOZHI_SMART_TOGGLE = "xiaozhi_smart_toggle"
+    // 小智唤醒词（多行）
     const val KEY_XIAOZHI_WAKE_KEYWORDS = "xiaozhi_wake_keywords"
+    // 小智唤醒阈值（越小越灵敏 0-1小数）
     const val KEY_XIAOZHI_WAKE_THRESHOLD = "xiaozhi_wake_threshold"
+    // 待机监听唤醒词时降噪
     const val KEY_XIAOZHI_WAKE_DENOISE = "xiaozhi_wake_denoise"
 
     // 开机启动应用列表，实际存在 app_list 里，值是逗号分隔的包名
@@ -107,7 +160,7 @@ object MeSettings {
         KEY_XIAOZHI, KEY_XIAOZHI_AUTO_CONTINUE, KEY_XIAOZHI_PAUSE_MEDIA,
         KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
         KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE,
-        KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE
+        KEY_XIAOZHI_AUTO_GAIN, KEY_XIAOZHI_AI_DENOISE, KEY_XIAOZHI_SMART_TOGGLE
     )
 
     private val INT_KEYS = setOf(
@@ -586,6 +639,17 @@ object MeSettings {
 
     fun setXiaozhiTalkInterrupt(context: Context, enabled: Boolean) =
         setEnabled(context, KEY_XIAOZHI_TALK_INTERRUPT, enabled)
+
+    /**
+     * 触发智能启停：开了以后 /ai、语音AI、停止键 不再只是「唤醒/打断」，
+     * 而是按会话状态来：没在对话=唤醒，聆听中=结束，其余状态=打断。
+     * 语音唤醒的触发方式不受影响（默认关）。
+     */
+    fun isXiaozhiSmartToggle(context: Context): Boolean =
+        preferences(context).getBoolean(KEY_XIAOZHI_SMART_TOGGLE, false)
+
+    fun setXiaozhiSmartToggle(context: Context, enabled: Boolean) =
+        setEnabled(context, KEY_XIAOZHI_SMART_TOGGLE, enabled)
 
     /** 语音唤醒词的原始文本（一行一个，sherpa 拼音 token 格式），在插件的设置界面里改 */
     fun getXiaozhiWakeKeywords(context: Context): String =

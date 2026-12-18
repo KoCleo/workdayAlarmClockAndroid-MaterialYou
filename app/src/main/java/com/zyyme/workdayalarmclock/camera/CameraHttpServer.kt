@@ -30,6 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 import com.zyyme.workdayalarmclock.ClockActivity
 import com.zyyme.workdayalarmclock.DeskActivity
 import com.zyyme.workdayalarmclock.MeService
+import com.zyyme.workdayalarmclock.PlayerEq
 import com.zyyme.workdayalarmclock.camera.MeAmpeWheelCtrl
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,7 +56,16 @@ internal class CameraHttpServer(
     private val framebufferFrame: (ByteArray, Int) -> Unit,
     private val framebufferStreamState: (Boolean) -> Unit,
     /** 麦克风被小智对话占用时返回 true，此时 /aac 不可用 */
-    private val micBlocked: () -> Boolean = { false }
+    private val micBlocked: () -> Boolean = { false },
+    /**
+     * `/aac` 要开麦前调用：让常驻的待机语音唤醒把麦克风让出来。
+     * 它停 AudioRecord 是异步的，所以调用之后还得重试，不能指望下一次就能开。
+     */
+    private val onAudioMicNeeded: () -> Unit = {},
+    /** `/aac` 的麦克风放掉了（推流结束 / 被会话踢掉 / 开麦失败），该还给待机监听 */
+    private val onAudioMicReleased: () -> Unit = {},
+    /** 当前均衡器配置，null 视为关闭；电脑音箱每个数据块前轮询热更新 */
+    private val eqSettings: () -> PlayerEq.Settings? = { null }
 ) {
     companion object {
         const val PORT = 8880
@@ -65,6 +75,12 @@ internal class CameraHttpServer(
 
         /** 最后一路客户端断开后相机继续保持的时长，OBS自动重连默认10秒，这里给到15秒 */
         private const val CAMERA_WARM_KEEP_MS = 15_000L
+
+        /** /aac 开麦克风的最多尝试次数：待机监听让麦 + AudioRecord 异步 release，基本要等一轮 */
+        private const val AUDIO_START_ATTEMPTS = 3
+
+        /** 每次重试之间等多久 */
+        private const val AUDIO_START_RETRY_MS = 200L
     }
 
     private val appContext = context.applicationContext
@@ -237,6 +253,11 @@ internal class CameraHttpServer(
                 meAmpeWheelCtrl.handle(socket, request.method, request.uri)
                 return
             }
+            if (path?.let { "/sysinfo" == it } == true) {
+                writeSysInfo(socket)
+                return
+            }
+            // 上面是无验证的，下面是有验证的
             if (!cameraEnabled()) {
                 writeEmptyResponse(socket, 404, "Not Found")
                 return
@@ -802,6 +823,27 @@ internal class CameraHttpServer(
         }
     }
 
+    /** little-endian 16bit PCM 字节转 short，count 为字节数（偶数） */
+    private fun pcmBytesToShorts(src: ByteArray, count: Int, dst: ShortArray) {
+        var i = 0
+        var j = 0
+        while (i < count) {
+            dst[j++] = ((src[i].toInt() and 0xFF) or (src[i + 1].toInt() shl 8)).toShort()
+            i += 2
+        }
+    }
+
+    private fun pcmShortsToBytes(src: ShortArray, count: Int, dst: ByteArray) {
+        var i = 0
+        var j = 0
+        while (i < count) {
+            val v = src[j++].toInt()
+            dst[i] = v.toByte()
+            dst[i + 1] = (v shr 8).toByte()
+            i += 2
+        }
+    }
+
     private fun streamPcm(socket: Socket, request: HttpRequest) {
         var track: AudioTrack? = null
         acquireHighPerfWifiLock()
@@ -813,6 +855,10 @@ internal class CameraHttpServer(
                 writeEmptyResponse(socket, 400, "Unsupported")
                 return
             }
+            var appliedEq = eqSettings() ?: PlayerEq.Settings.OFF
+            val eq = PlayerEq(appliedEq)
+            eq.setSampleRate(rate.toDouble())
+            var eqActive = appliedEq.active
 
             val channelMask = if (channels == 1) {
                 AudioFormat.CHANNEL_OUT_MONO
@@ -896,6 +942,7 @@ internal class CameraHttpServer(
             val buffer = ByteArray(
                 (rate.toLong() * frameBytes * 15 / 1000).toInt().coerceAtLeast(1024) + frameBytes
             )
+            val eqSamples = ShortArray(buffer.size / 2)
             // 目标是 AudioTrack 自己的缓冲 + 25ms 余量。下位机 CPU 一忙，旧音频
             // 会攒在 socket 和 AudioTrack 缓冲里(上位机估算不了)，一旦攒下就会
             // 一直背着；超过目标就从流里直接跳读丢掉，延迟立刻回落。
@@ -918,6 +965,14 @@ internal class CameraHttpServer(
             var lastHead = 0
             var lastLog = 0L
             while (true) {
+                // 均衡器配置热更新，处理只在本线程做
+                val latestEq = eqSettings() ?: PlayerEq.Settings.OFF
+                if (latestEq != appliedEq) {
+                    appliedEq = latestEq
+                    eq.applySettings(latestEq)
+                    eqActive = latestEq.active
+                    print2LogView(if (eqActive) "电脑音箱均衡器已启用" else "电脑音箱均衡器已关闭")
+                }
                 // 先量后排、再读：只有还没进 AudioTrack 的旧音频才丢得掉
                 val head = track.playbackHeadPosition
                 val delta = (head - lastHead).toLong() and 0xFFFFFFFFL
@@ -995,6 +1050,11 @@ internal class CameraHttpServer(
                     }
                 }
                 val writable = total - (total % frameBytes)
+                if (eqActive) {
+                    pcmBytesToShorts(buffer, writable, eqSamples)
+                    eq.process(eqSamples, writable / frameBytes, channels)
+                    pcmShortsToBytes(eqSamples, writable, buffer)
+                }
                 var offset = 0
                 while (offset < writable) {
                     val length = writable - offset
@@ -1301,6 +1361,7 @@ internal class CameraHttpServer(
             }
             if (!running.get()) {
                 pipeline.stop()
+                onAudioMicReleased()
                 return null
             }
             synchronized(stateLock) {
@@ -1310,6 +1371,27 @@ internal class CameraHttpServer(
             acquireStreamLocks()
             return pipeline
         }
+    }
+
+    /**
+     * 开 `/aac` 的采集管线。第一次基本必然失败：待机监听刚被告知让麦，
+     * 但 AudioRecord 是采集线程在退出时异步 release 的，所以隔一会儿重开一次。
+     */
+    private fun startAudioPipelineWithRetry(autoGain: Boolean): AacAudioPipeline? {
+        for (attempt in 1..AUDIO_START_ATTEMPTS) {
+            val pipeline = AacAudioPipeline(log, autoGain)
+            if (pipeline.start()) return pipeline
+            pipeline.stop()
+            if (!running.get() || attempt == AUDIO_START_ATTEMPTS) return null
+            log("/aac 麦克风还没让出来（尝试 $attempt/$AUDIO_START_ATTEMPTS），${AUDIO_START_RETRY_MS}ms 后重试")
+            try {
+                Thread.sleep(AUDIO_START_RETRY_MS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return null
+            }
+        }
+        return null
     }
 
     private fun releaseAudioClient(socket: Socket, pipeline: AacAudioPipeline?) {
@@ -1326,6 +1408,8 @@ internal class CameraHttpServer(
             if (shouldStop) {
                 pipeline.stop()
                 releaseStreamLocks()
+                // 最后一路走了：麦克风还给待机语音唤醒
+                onAudioMicReleased()
             }
         }
     }
@@ -1353,6 +1437,9 @@ internal class CameraHttpServer(
             session.first?.let { pipeline ->
                 pipeline.stop()
                 releaseStreamLocks()
+                // 借条要还：这会儿小智会话已经起来了，待机监听自己会判断不该开麦，
+                // 不还的话它就一直顶着 micLent 哑着，会话结束也恢复不了
+                onAudioMicReleased()
             }
         }
     }

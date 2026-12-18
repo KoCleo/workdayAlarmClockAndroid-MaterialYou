@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import com.zyyme.workdayalarmclock.MeAccessibilityService
 import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
 import com.zyyme.workdayalarmclock.MeYsLed
@@ -92,6 +93,13 @@ object XiaozhiAssistant {
     private var idleSignature: String? = null
     /** 待机监听这次是不是自己切了通话音频模式（降噪开时） */
     private var idleVoiceMode = false
+    /**
+     * 麦克风临时借给摄像头 `/aac` 推流：期间待机监听一律不碰麦克风。
+     * 只有一个麦克风，`/aac` 那一路（44.1kHz）自己开 AudioRecord，跟待机监听抢不过，
+     * 表现就是网页一拉流就报「麦克风录音启动失败」。
+     */
+    @Volatile
+    private var micLent = false
     /** 语音唤醒是否启用（模块开 + 开关开）。会话期间录音要不要留着也看它 */
     @Volatile
     private var wakeEnabled = false
@@ -228,7 +236,8 @@ object XiaozhiAssistant {
             autoGain = MeSettings.isXiaozhiAutoGain(ctx),
             aiDenoise = MeSettings.isXiaozhiAiDenoise(ctx),
             allowPhoto = MeSettings.isXiaozhiAllowPhoto(ctx),
-            talkInterrupt = MeSettings.isXiaozhiTalkInterrupt(ctx)
+            talkInterrupt = MeSettings.isXiaozhiTalkInterrupt(ctx),
+            smartToggle = MeSettings.isXiaozhiSmartToggle(ctx)
         )
         config = cfg
         talkInterruptOn = cfg.talkInterrupt
@@ -272,6 +281,31 @@ object XiaozhiAssistant {
         // 无屏设备没有界面反馈，任何唤醒都响一声
         if (chime || MeSettings.isEnabled(ctx, MeSettings.KEY_NO_SCREEN)) wakeChimePending = true
         post { onTrigger(hint) }
+        return true
+    }
+
+    /**
+     * 智能启停触发口：`/ai`、语音 AI、停止键共用。
+     *
+     * 开关关掉时等价于 [start]（唤醒 / 会话中打断），三个来源的行为和以前完全一样；
+     * 开关打开后按会话状态分：
+     * - 没在对话 → 唤醒
+     * - 聆听中 → 结束会话
+     * - 其他状态（思考 / 播报 / 连接中）→ 打断
+     *
+     * 语音唤醒（唤醒词）不经过这里，行为不受这个开关影响。
+     *
+     * 返回 false 表示这次不该被消费（未启用 / 无权限），宿主落回原逻辑。
+     */
+    fun smartToggle(hint: String? = null, chime: Boolean = false): Boolean {
+        if (!config.enabled) return false
+        val ctx = appContext ?: return false
+        if (!hasRecordPermission(ctx)) {
+            status("需要麦克风权限")
+            return false
+        }
+        if (chime || MeSettings.isEnabled(ctx, MeSettings.KEY_NO_SCREEN)) wakeChimePending = true
+        post { if (config.smartToggle) onSmartTrigger(hint) else onTrigger(hint) }
         return true
     }
 
@@ -393,6 +427,23 @@ object XiaozhiAssistant {
             interruptInternal()
         } else {
             beginSession(hint)
+        }
+    }
+
+    /**
+     * 智能启停：没在对话就唤醒，聆听中结束，其他状态打断。
+     * 连接中/握手中没有可打断的东西，[interruptInternal] 自己会忽略（和双击一致）。
+     */
+    private fun onSmartTrigger(hint: String?) {
+        if (!stateMachine.isActive) {
+            beginSession(hint)
+            return
+        }
+        // 唤醒提示音只在「这次要开口」时响，结束/打断没必要再响一声
+        if (wakeChimePending) wakeChimePending = false
+        when (stateMachine.state) {
+            XiaozhiStateMachine.State.LISTENING -> stopInternal("智能启停：结束对话")
+            else -> interruptInternal()
         }
     }
 
@@ -769,6 +820,30 @@ object XiaozhiAssistant {
             deviceStatus = { host?.deviceStatusJson() ?: "设备未就绪" },
             capturePhoto = { question, cameraIndex, visionUrl, visionToken ->
                 host?.capturePhoto(question, cameraIndex, visionUrl, visionToken)
+            },
+            listApps = { host?.listApps() ?: "设备未就绪" },
+            openApp = { packageName ->
+                log("打开应用 $packageName")
+                host?.openApp(packageName) ?: "设备未就绪"
+            },
+            openClock = {
+                log("回到时钟")
+                host?.openClock() ?: "设备未就绪"
+            },
+            // 辅助功能在跑才把屏幕工具挂上去；关掉后网关下次取目录就看不见它们
+            allowScreen = MeAccessibilityService.isRunning,
+            screenDump = { host?.screenDump() ?: "设备未就绪" },
+            screenTap = { index ->
+                log("读屏点击 $index")
+                host?.screenTap(index) ?: "设备未就绪"
+            },
+            screenScroll = { index, forward ->
+                log("读屏滚动 $index ${if (forward) "down" else "up"}")
+                host?.screenScroll(index, forward) ?: "设备未就绪"
+            },
+            screenKey = { key ->
+                log("读屏按键 $key")
+                host?.screenKey(key) ?: "设备未就绪"
             }
         )
         // 网关只在设备声明了 me.xiaozhi/vision 后才下发地址，打出来方便排查拍照为什么不可用
@@ -930,10 +1005,41 @@ object XiaozhiAssistant {
             return
         }
         val wanted = config.enabled && MeSettings.isXiaozhiVoiceWake(ctx)
-        if (wanted && !sessionActive) {
+        // micLent：麦克风借给 /aac 了，待机监听这会儿不能开麦（推流结束会自己还回来）
+        if (wanted && !sessionActive && !micLent) {
             startIdleListening()
         } else {
             stopIdleListening(releaseEngine = !wanted)
+        }
+    }
+
+    // ---------------------------------------------------------------- 麦克风外借给 /aac
+
+    /**
+     * 摄像头网页要开 `/aac`：待机监听把麦克风让出来。
+     *
+     * 引擎不释放（[stopIdleListening] 传 `releaseEngine = false`），还回来时直接重开录音就行。
+     * 不能在这儿同步等：采集线程是异步释放 AudioRecord 的，所以调用方要自己留重试余量。
+     */
+    fun lendIdleMicForAac() {
+        post {
+            if (idleCapture == null) return@post
+            micLent = true
+            stopIdleListening(releaseEngine = false)
+            log("麦克风借给 /aac 推流")
+        }
+    }
+
+    /**
+     * `/aac` 推流结束（或被会话踢掉）：把麦克风还回来。
+     * 走的是和别处同一个判定，会话正开着就什么都不做，不会把会话的麦抢走。
+     */
+    fun returnIdleMicFromAac() {
+        post {
+            if (!micLent) return@post
+            micLent = false
+            applyIdleListening()
+            log("麦克风从 /aac 收回")
         }
     }
 

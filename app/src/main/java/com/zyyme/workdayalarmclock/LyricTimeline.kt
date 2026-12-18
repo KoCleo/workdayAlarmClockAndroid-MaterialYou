@@ -1,14 +1,20 @@
 package com.zyyme.workdayalarmclock
 
 internal data class LyricSong(val id: String, val source: String) {
-    val supportsLyrics: Boolean get() = source == "netease"
+    val supportsLyrics: Boolean get() = source in listOf("netease", "qq", "kugou")
 
     companion object {
         // Older Go builds send only the ID. Newer ones append the music source.
         fun fromProtocol(payload: String): LyricSong? {
             val fields = payload.trim().split(Regex("\\s+"), limit = 2)
-            val id = fields[0].trim().toLongOrNull()?.takeIf { it > 0 } ?: return null
-            return LyricSong(id.toString(), fields.getOrNull(1)?.lowercase() ?: "netease")
+            val source = fields.getOrNull(1)?.lowercase() ?: "netease"
+            val rawId = fields[0]
+            val id = if (source == "netease") {
+                rawId.toLongOrNull()?.takeIf { it > 0 }?.toString() ?: return null
+            } else {
+                rawId.takeIf { it.isNotEmpty() && it.length <= 128 } ?: return null
+            }
+            return LyricSong(id, source)
         }
     }
 }

@@ -1,0 +1,29 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/clock_queue" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:orientation="vertical" android:visibility="gone">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/clock_queue_back"
+            android:layout_width="40dp" android:layout_height="40dp"
+            android:scaleType="centerInside" android:contentDescription="返回播放控制"
+            app:srcCompat="@drawable/clock_back_rounded" />
+        <TextView android:id="@+id/clock_queue_title" android:layout_width="0dp"
+            android:layout_height="wrap_content" android:layout_weight="1" android:gravity="center"
+            android:singleLine="true" android:ellipsize="end" android:text="播放列表"
+            android:textAppearance="?attr/textAppearanceTitleMedium" />
+        <androidx.appcompat.widget.AppCompatImageButton android:id="@+id/clock_queue_like"
+            android:layout_width="40dp" android:layout_height="40dp"
+            android:scaleType="centerInside" android:contentDescription="收藏当前歌曲"
+            app:srcCompat="@drawable/ic_playlist_like" />
+    </LinearLayout>
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <androidx.recyclerview.widget.RecyclerView android:id="@+id/clock_queue_list"
+            android:layout_width="match_parent" android:layout_height="match_parent"
+            android:paddingTop="4dp" android:paddingBottom="4dp" />
+        <TextView android:id="@+id/clock_queue_status" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:gravity="center"
+            android:textAppearance="?attr/textAppearanceBodySmall" />
+    </FrameLayout>
+</LinearLayout>

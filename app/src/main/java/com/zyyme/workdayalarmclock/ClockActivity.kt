@@ -364,6 +364,7 @@ class ClockActivity : ScreenShapeActivity() {
     }
 
     override fun onBackPressed() {
+        if (::playbackOverlay.isInitialized && playbackOverlay.handleBack()) return
         if (::playbackOverlay.isInitialized && playbackOverlay.isVisible) {
             playbackOverlay.hide()
             return

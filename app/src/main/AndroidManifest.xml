@@ -130,6 +130,12 @@
             android:theme="@style/Theme.Workday.Material" />
 
         <activity
+            android:name=".PlayListActivity"
+            android:exported="false"
+            android:label="咩播放列表"
+            android:windowSoftInputMode="stateAlwaysHidden" />
+
+        <activity
             android:name=".WebActivity"
             android:exported="false"
             android:label="咩Web浏览器"

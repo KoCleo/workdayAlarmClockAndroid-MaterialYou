@@ -1,6 +1,9 @@
 package com.zyyme.workdayalarmclock
 
 import android.animation.ValueAnimator
+import android.graphics.Color
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.LinearLayoutManager
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
@@ -41,6 +44,18 @@ internal class ClockPlayerOverlay(
     private val seekBar = findViewById<WaveSeekBar>(R.id.sb_music_progress)
     private val positionView = findViewById<TextView>(R.id.tv_music_position)
     private val durationView = findViewById<TextView>(R.id.tv_music_duration)
+    private val queue = findViewById<LinearLayout>(R.id.clock_queue)
+    private val queueList = findViewById<RecyclerView>(R.id.clock_queue_list)
+    private val queueStatus = findViewById<TextView>(R.id.clock_queue_status)
+    private val queueBack = findViewById<ImageView>(R.id.clock_queue_back)
+    private val queueLike = findViewById<ImageView>(R.id.clock_queue_like)
+    private val queueAdapter = PlayQueueAdapter { item -> PlayQueueStore.jump(item.index) }
+    private val queueListener = object : PlayQueueStore.Listener {
+        override fun onQueueChanged() = refreshQueue()
+    }
+    private val playerViews get() = listOf(tvSongName, playButton.parent as View, seekBar, positionView.parent as View)
+    private var queueOpen = false
+    private var returningFromQueue = false
     private var facePalette: FaceOptions.Palette? = null
     private var keepVisible = false
     private var isUserSeeking = false
@@ -79,6 +94,21 @@ internal class ClockPlayerOverlay(
         val shape = screenShape.geometry
         if (shape.width <= 0 || shape.height <= 0) return
         val overlay = playerPanel.layoutParams as FrameLayout.LayoutParams
+        if (queueOpen) {
+            val edge = dp(8)
+            val height = minOf(dp(400), (shape.height * if (shape.curved) .74f else .83f).toInt())
+                .coerceAtLeast(1)
+            val idealWidth = minOf(dp(420), shape.width - edge * 2).coerceAtLeast(1)
+            val top = shape.safeTop((shape.cy - height / 2f).toInt(), height, idealWidth, edge)
+            overlay.width = minOf(idealWidth, shape.bandWidth(top.toFloat(), (top + height).toFloat(), edge)).coerceAtLeast(1)
+            overlay.height = height
+            overlay.gravity = android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL
+            overlay.topMargin = top
+            overlay.bottomMargin = 0
+            playerPanel.layoutParams = overlay
+            return
+        }
+        overlay.height = FrameLayout.LayoutParams.WRAP_CONTENT
         val left = findViewById<View>(R.id.clock_exit)
         val stop = findViewById<View>(R.id.clock_stop)
         val topBand = screenShape.clockTopControlBand(smallClock = true)
@@ -108,6 +138,19 @@ internal class ClockPlayerOverlay(
     init {
         // 面板本身吃掉点击，点面板外面才算"点空白"
         playerPanel.isClickable = true
+        tvSongName.setOnClickListener { openQueue() }
+        tvSongName.isFocusable = true
+        queueBack.setOnClickListener { handleBack() }
+        queueLike.setOnClickListener { MeService.me?.toGo("like") }
+        queueList.layoutManager = LinearLayoutManager(host)
+        queueList.adapter = queueAdapter
+        queueList.itemAnimator = null
+        queueList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
+                val last = (view.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
+                if (queueOpen && last >= 0 && last + 3 >= queueAdapter.itemCount) PlayQueueStore.loadMore()
+            }
+        })
         playerOverlay.setOnClickListener { hide() }
         findViewById<View>(R.id.overlay_scrim).setOnClickListener {
             if (playerExitAnimation != null) show() else hide()
@@ -162,6 +205,73 @@ internal class ClockPlayerOverlay(
         }
     }
 
+    fun openQueue() {
+        if (queueOpen || playerExitAnimation != null) return
+        val visibleBefore = isVisible
+        if (visibleBefore) animateQueueChange()
+        queueOpen = true
+        playerViews.forEach { it.visibility = View.GONE }
+        findViewById<View>(R.id.clock_exit).visibility = View.GONE
+        findViewById<View>(R.id.clock_stop).visibility = View.GONE
+        queue.visibility = View.VISIBLE
+        applyColors()
+        handler.removeCallbacks(overlayAutoHideRunnable)
+        PlayQueueStore.addListener(queueListener)
+        PlayQueueStore.setActive(true)
+        refreshQueue()
+        if (visibleBefore) fit() else show()
+        if (!queue.isInTouchMode) queueBack.requestFocus()
+    }
+
+    fun handleBack(): Boolean {
+        if (!queueOpen) return false
+        animateQueueChange()
+        closeQueue()
+        returningFromQueue = true
+        refresh()
+        returningFromQueue = false
+        fit()
+        if (!tvSongName.isInTouchMode) tvSongName.requestFocus()
+        scheduleOverlayAutoHide()
+        return true
+    }
+
+    private fun animateQueueChange() {
+        TransitionManager.endTransitions(playerOverlay)
+        val transition = TransitionSet().setOrdering(TransitionSet.ORDERING_TOGETHER)
+            .addTransition(ChangeBounds().addTarget(playerPanel))
+            .addTransition(Fade().addTarget(queue).addTarget(tvSongName).addTarget(playButton.parent as View))
+            .setDuration(240L)
+        TransitionManager.beginDelayedTransition(playerOverlay, transition)
+    }
+
+    private fun closeQueue() {
+        if (!queueOpen) return
+        queueOpen = false
+        PlayQueueStore.removeListener(queueListener)
+        PlayQueueStore.setActive(false)
+        queue.visibility = View.GONE
+        applyColors()
+        tvSongName.visibility = View.VISIBLE
+        (playButton.parent as View).visibility = View.VISIBLE
+        findViewById<View>(R.id.clock_exit).visibility = View.VISIBLE
+        findViewById<View>(R.id.clock_stop).visibility = View.VISIBLE
+    }
+
+    private fun refreshQueue() {
+        val rows = PlayQueueStore.items()
+        queueAdapter.submit(rows, PlayQueueStore.first)
+        queueStatus.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        queueStatus.text = when {
+            PlayQueueStore.loading -> "\u6b63\u5728\u52a0\u8f7d\u2026"
+            PlayQueueStore.unavailable -> "\u6682\u65f6\u65e0\u6cd5\u8bfb\u53d6\u64ad\u653e\u5217\u8868"
+            else -> "\u6ca1\u6709\u5f85\u64ad\u653e\u6b4c\u66f2"
+        }
+        val canLike = MeService.me?.isMediaIdle() == false
+        queueLike.isEnabled = canLike
+        queueLike.alpha = if (canLike) 1f else .4f
+    }
+
     fun show(keepVisible: Boolean = this.keepVisible) {
         this.keepVisible = keepVisible
         refresh()
@@ -193,6 +303,7 @@ internal class ClockPlayerOverlay(
         playerExitAnimation = null
         playerOverlay.alpha = 0f
         playerOverlay.visibility = View.GONE
+        closeQueue()
         handler.removeCallbacks(refreshRunnable)
         onVisibilityChanged()
     }
@@ -205,12 +316,13 @@ internal class ClockPlayerOverlay(
     private fun scheduleOverlayAutoHide() {
         handler.removeCallbacks(overlayAutoHideRunnable)
         val overlayVisible = playerOverlay.visibility == View.VISIBLE
-        if (overlayVisible && !isUserSeeking && !keepVisible) {
+        if (overlayVisible && !isUserSeeking && !keepVisible && !queueOpen) {
             handler.postDelayed(overlayAutoHideRunnable, OVERLAY_AUTO_HIDE_MILLIS)
         }
     }
 
     private fun refresh() {
+        if (queueOpen) return
         val service = MeService.me
         updateMusicProgress(service?.getPlaybackPosition(), service?.getPlaybackDuration() ?: 0)
         setTextIfChanged(tvSongName, service.mediaPanelTitle(host.getString(R.string.clock_idle_title)))
@@ -245,12 +357,20 @@ internal class ClockPlayerOverlay(
         val secondaryInk = palette?.ink ?: host.colorRole(attr.colorOnSecondaryContainer)
         val secondaryFill = if (palette != null) ColorUtils.blendARGB(panelColor, palette.accent, .15f)
             else host.colorRole(attr.colorSecondaryContainer)
-        val panelFill = ColorUtils.setAlphaComponent(panelColor, if (palette != null) 219 else 242)
+        val panelFill = ColorUtils.setAlphaComponent(panelColor, if (queueOpen) 250 else if (palette != null) 219 else 242)
         val panelBackground = host.materialShape(panelFill, 28)
         val outlineColor = ColorUtils.blendARGB(panelColor, palette?.muted ?: host.colorRole(attr.colorOutline), .28f)
         panelBackground.setStroke(dp(1).toFloat(), outlineColor)
 
         tvSongName.setTextColor(songColor)
+        ViewCompat.setBackground(tvSongName, host.materialStateLayer(Color.TRANSPARENT, songColor, 12))
+        findViewById<TextView>(R.id.clock_queue_title).setTextColor(songColor)
+        queueStatus.setTextColor(timeColor)
+        listOf(queueBack, queueLike).forEach {
+            it.styleIcon(secondaryFill, secondaryInk, 4)
+            it.enlargeTransportGlyph(9)
+        }
+        queueAdapter.setPalette(songColor, secondaryFill, secondaryInk)
         positionView.setTextColor(timeColor)
         durationView.setTextColor(timeColor)
         ViewCompat.setBackground(playerPanel, panelBackground)
@@ -306,7 +426,7 @@ internal class ClockPlayerOverlay(
 
     private fun setPlayerProgressVisibility(seekBar: SeekBar, times: View, visibility: Int) {
         val overlayVisible = playerOverlay.visibility == View.VISIBLE
-        if (overlayVisible && playerExitAnimation == null && ViewCompat.isLaidOut(playerPanel)) {
+        if (overlayVisible && !queueOpen && playerExitAnimation == null && ViewCompat.isLaidOut(playerPanel) && !returningFromQueue) {
             val bounds = ChangeBounds().addTarget(playerPanel)
                 .addTarget(tvSongName).addTarget(playButton.parent as View)
                 .addTarget(R.id.clock_exit).addTarget(R.id.clock_stop)

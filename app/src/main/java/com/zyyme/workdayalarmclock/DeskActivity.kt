@@ -100,6 +100,7 @@ class DeskActivity : ScreenShapeActivity() {
     private lateinit var grid: LinearLayout
     private lateinit var timePanel: LinearLayout
     private lateinit var playerPanel: LinearLayout
+    private lateinit var queueOverlay: ClockPlayerOverlay
     lateinit var lyricsView: TextView
     private lateinit var todoView: TextView
     private lateinit var pinnedAppsView: HorizontalScrollView
@@ -313,6 +314,7 @@ class DeskActivity : ScreenShapeActivity() {
         handler.removeCallbacks(nonLyricsRefreshRunnable)
         handler.removeCallbacks(refreshRunnable)
         lyricsRefreshScheduled = false
+        if (::queueOverlay.isInitialized) queueOverlay.dismissImmediately()
         setTopControlsVisible(false)
         releaseWallpaperPlayer()
         super.onStop()
@@ -421,6 +423,13 @@ class DeskActivity : ScreenShapeActivity() {
         timePanel.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> alignDateToTime() }
         echoRowView = findViewById(R.id.desk_echo_row)
         echoView = findViewById(R.id.desk_echo)
+        val root = findViewById<androidx.constraintlayout.widget.ConstraintLayout>(R.id.desk_root)
+        val queueRoot = layoutInflater.inflate(R.layout.clock_player_overlay, root, false) as FrameLayout
+        root.addView(queueRoot)
+        queueOverlay = ClockPlayerOverlay(this, queueRoot, alignPortraitEdges = { false },
+            useWidePortraitCard = { false }, onExit = {})
+        echoView.setOnClickListener { queueOverlay.openQueue() }
+        echoView.isFocusable = true
         progressView = findViewById(R.id.desk_progress)
         positionView = findViewById(R.id.desk_position)
         durationView = findViewById(R.id.desk_duration)
@@ -765,6 +774,7 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     override fun onScreenOutlineChanged() {
+        if (::queueOverlay.isInitialized && queueOverlay.isVisible) queueOverlay.fit()
         sizePanels()
         if (alarmMode) showAlarmControls(true) else {
             applyConfiguredLayout()
@@ -1242,6 +1252,11 @@ class DeskActivity : ScreenShapeActivity() {
         val dark = 0xFF181818.toInt()
         val onSurface = if (light) bright else dark
         val buttonInk = if (light) dark else bright
+        if (::queueOverlay.isInitialized) {
+            val card = if (light) 0xFF242628.toInt() else 0xFFF0F1ED.toInt()
+            val muted = if (light) 0xFFBDC1BC.toInt() else 0xFF50554E.toInt()
+            queueOverlay.useFacePalette(FaceOptions.Palette(buttonInk, card, onSurface, muted, onSurface))
+        }
         // Inline controls sit directly on the wallpaper; only the alarm keeps its own button surface.
         ViewCompat.setBackground(playerPanel, null)
         listOf(echoView, positionView, durationView).forEach { it.setTextColor(onSurface) }
@@ -1493,6 +1508,7 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     override fun onBackPressed() {
+        if (::queueOverlay.isInitialized && queueOverlay.handleBack()) return
         if (showTopControls) {
             setTopControlsVisible(false)
             return

@@ -155,6 +155,7 @@ class FaceClockActivity : ScreenShapeActivity() {
     }
 
     override fun onBackPressed() {
+        if (::playbackOverlay.isInitialized && playbackOverlay.handleBack()) return
         if (!alarm && playbackOverlay.isVisible) playbackOverlay.hide()
         else leave(toConsole = false)
     }
