@@ -114,6 +114,7 @@ object PlayQueueStore {
     private fun sendList(useRev: Int, start: Int) {
         loading = true
         unavailable = false
+        mainHandler.removeCallbacks(requestTimeout)
         mainHandler.postDelayed(requestTimeout, 5000L)
         notifyChanged()
         if (MeService.me?.sendQueueCommand("qlist $useRev $start") != true) {
@@ -161,21 +162,22 @@ object PlayQueueStore {
         } else if (line.startsWith("QJUMP ")) {
             val parts = line.split(Regex("\\s+"))
             if (parts.size < 5) return
-            onPlaybackChanged()
+            val ok = parts[1] == "OK"
             val newRev = parts[2].toIntOrNull() ?: return
             val newFirst = parts[3].toIntOrNull() ?: return
             val newTotal = parts[4].toIntOrNull() ?: return
+            onPlaybackChanged()
             synchronized(this) {
-                if (newRev != rev) {
-                    itemsByIndex.clear()
-                    rev = newRev
-                }
+                // A failed jump (stale rev/index, e.g. the song already left the pending queue)
+                // must drop the rows that no longer exist and reload from the new head.
+                if (newRev != rev || !ok) itemsByIndex.clear()
+                rev = newRev
                 first = newFirst
                 total = newTotal
-                pruneLocked()
+                if (ok) pruneLocked()
             }
             notifyChanged()
-            ensureEnoughRows()
+            if (!ok) requestRefreshNow() else ensureEnoughRows()
         }
     }
 

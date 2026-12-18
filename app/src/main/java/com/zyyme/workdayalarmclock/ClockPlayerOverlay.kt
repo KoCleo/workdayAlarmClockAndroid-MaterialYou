@@ -6,6 +6,7 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -13,7 +14,9 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.graphics.ColorUtils
+import androidx.core.view.GravityCompat
 import androidx.core.view.ViewCompat
 import com.google.android.material.R.attr
 import androidx.transition.ChangeBounds
@@ -21,7 +24,7 @@ import androidx.transition.Fade
 import androidx.transition.TransitionManager
 import androidx.transition.TransitionSet
 
-/** The same transient playback panel hosts Material Forest, Flip and Analog. */
+/** Shared clock playback panel. Desk can open its queue from an inline player. */
 internal class ClockPlayerOverlay(
     private val host: ScreenShapeActivity,
     private val playerOverlay: FrameLayout,
@@ -29,12 +32,23 @@ internal class ClockPlayerOverlay(
     private val useWidePortraitCard: () -> Boolean,
     private val onExit: () -> Unit,
     private val onVisibilityChanged: () -> Unit = {},
-    private val onStopPlayback: () -> Unit = {}
+    private val onStopPlayback: () -> Unit = {},
+    private val inlinePlayer: View? = null,
+    private val onSeekPreview: (Int) -> Unit = {}
 ) {
-    private companion object {
-        const val TOP_ACTION_CIRCLE_INSET_DP = 5
-        const val PORTRAIT_TOP_ACTION_INSET_DP = 12
-        const val OVERLAY_AUTO_HIDE_MILLIS = 10_000L
+    companion object {
+        private const val TOP_ACTION_CIRCLE_INSET_DP = 5
+        private const val PORTRAIT_TOP_ACTION_INSET_DP = 12
+        private const val OVERLAY_AUTO_HIDE_MILLIS = 10_000L
+        private const val QUEUE_HINT_SHOWN = "clock_queue_hint_shown"
+
+        fun maybeShowQueueHint(title: View, playing: Boolean) {
+            if (!playing || !title.isShown || !title.hasWindowFocus()) return
+            val context = title.context
+            if (MeSettings.isEnabled(context, QUEUE_HINT_SHOWN)) return
+            MeSettings.setEnabled(context, QUEUE_HINT_SHOWN, true)
+            Toast.makeText(context.applicationContext, R.string.clock_queue_hint, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -61,6 +75,7 @@ internal class ClockPlayerOverlay(
     private var isUserSeeking = false
     private var playerExitAnimation: ValueAnimator? = null
     val isVisible get() = playerOverlay.visibility == View.VISIBLE
+    val isQueueOpen get() = queueOpen
     private val overlayAutoHideRunnable = Runnable { hide() }
     private val refreshRunnable = object : Runnable {
         override fun run() {
@@ -95,6 +110,15 @@ internal class ClockPlayerOverlay(
         if (shape.width <= 0 || shape.height <= 0) return
         val overlay = playerPanel.layoutParams as FrameLayout.LayoutParams
         if (queueOpen) {
+            // The transport card changes the panel padding to fit its controls. The queue has a
+            // header instead, so give it its own balanced padding; the card path restores its
+            // padding through placeTransportCard when the queue closes.
+            playerPanel.setPadding(dp(16), dp(8), dp(16), dp(8))
+            inlinePlayer?.let {
+                fitInlineQueue(shape, overlay, it)
+                playerPanel.layoutParams = overlay
+                return
+            }
             val edge = dp(8)
             val height = minOf(dp(400), (shape.height * if (shape.curved) .74f else .83f).toInt())
                 .coerceAtLeast(1)
@@ -135,16 +159,58 @@ internal class ClockPlayerOverlay(
             inwardOffset = dp(PORTRAIT_TOP_ACTION_INSET_DP))
     }
 
+    private fun fitInlineQueue(shape: ScreenOutline, params: FrameLayout.LayoutParams, anchor: View) {
+        val gravity = (anchor.layoutParams as FrameLayout.LayoutParams).gravity
+        val horizontalGravity = GravityCompat.getAbsoluteGravity(gravity, ViewCompat.getLayoutDirection(anchor)) and
+            Gravity.HORIZONTAL_GRAVITY_MASK
+        val fromRight = horizontalGravity == Gravity.RIGHT
+        val fromBottom = gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM
+        val anchorLocation = IntArray(2)
+        val screenLocation = IntArray(2)
+        anchor.getLocationInWindow(anchorLocation)
+        host.screenShape.getLocationInWindow(screenLocation)
+        val x = anchorLocation[0] - screenLocation[0]
+        val y = anchorLocation[1] - screenLocation[1]
+        val edge = dp(8)
+        val height = minOf(dp(400), (shape.height * .72f).toInt()).coerceAtLeast(1)
+        val preferredTop = if (fromBottom) y + anchor.height - height else y
+        val desiredWidth = maxOf(dp(300), anchor.width + dp(24)).coerceAtMost(minOf(dp(420), shape.width))
+        val top = shape.safeTop(preferredTop, height, minOf(desiredWidth, dp(200)), edge)
+        val available = shape.bandWidth(top.toFloat(), (top + height).toFloat(), edge)
+        val width = minOf(desiredWidth, available).coerceAtLeast(1)
+        val safeLeft = (shape.width - available + 1) / 2
+        val preferredLeft = if (fromRight) x + anchor.width - width else x
+        val left = preferredLeft.coerceIn(safeLeft, (shape.width - safeLeft - width).coerceAtLeast(safeLeft))
+        params.gravity = Gravity.TOP or Gravity.LEFT
+        params.setMargins(left, top, 0, 0)
+        params.width = width
+        params.height = height
+        playerPanel.pivotX = if (fromRight) width.toFloat() else 0f
+        playerPanel.pivotY = if (fromBottom) height.toFloat() else 0f
+    }
+
     init {
         // 面板本身吃掉点击，点面板外面才算"点空白"
         playerPanel.isClickable = true
         tvSongName.setOnClickListener { openQueue() }
         tvSongName.isFocusable = true
+        if (inlinePlayer != null) queueBack.contentDescription = host.getString(R.string.clock_queue_close)
         queueBack.setOnClickListener { handleBack() }
         queueLike.setOnClickListener { MeService.me?.toGo("like") }
         queueList.layoutManager = LinearLayoutManager(host)
         queueList.adapter = queueAdapter
         queueList.itemAnimator = null
+        queueList.isNestedScrollingEnabled = false
+        queueList.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        queueList.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE ->
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
         queueList.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(view: RecyclerView, dx: Int, dy: Int) {
                 val last = (view.layoutManager as LinearLayoutManager).findLastVisibleItemPosition()
@@ -165,6 +231,7 @@ internal class ClockPlayerOverlay(
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                 if (fromUser) {
                     positionView.text = formatMusicTime(progress)
+                    onSeekPreview(progress)
                 }
             }
 
@@ -174,7 +241,9 @@ internal class ClockPlayerOverlay(
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                seekMusicTo(seekBar?.progress ?: 0)
+                val target = seekBar?.progress ?: 0
+                onSeekPreview(target)
+                seekMusicTo(target)
                 isUserSeeking = false
                 scheduleOverlayAutoHide()
             }
@@ -186,6 +255,7 @@ internal class ClockPlayerOverlay(
                 positionView.text = formatMusicTime(seekBar.progress)
                 false
             } else if (event.action == KeyEvent.ACTION_UP && (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                onSeekPreview(seekBar.progress)
                 seekMusicTo(seekBar.progress)
                 isUserSeeking = false
                 scheduleOverlayAutoHide()
@@ -206,7 +276,7 @@ internal class ClockPlayerOverlay(
     }
 
     fun openQueue() {
-        if (queueOpen || playerExitAnimation != null) return
+        if (queueOpen || playerExitAnimation != null || inlinePlayer?.isShown == false) return
         val visibleBefore = isVisible
         if (visibleBefore) animateQueueChange()
         queueOpen = true
@@ -214,6 +284,14 @@ internal class ClockPlayerOverlay(
         findViewById<View>(R.id.clock_exit).visibility = View.GONE
         findViewById<View>(R.id.clock_stop).visibility = View.GONE
         queue.visibility = View.VISIBLE
+        queue.animate().cancel()
+        if (visibleBefore) {
+            queue.alpha = 0f
+            queue.animate().alpha(1f).setDuration(200L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+        } else {
+            queue.alpha = 1f
+        }
         applyColors()
         handler.removeCallbacks(overlayAutoHideRunnable)
         PlayQueueStore.addListener(queueListener)
@@ -225,6 +303,10 @@ internal class ClockPlayerOverlay(
 
     fun handleBack(): Boolean {
         if (!queueOpen) return false
+        if (inlinePlayer != null) {
+            hide()
+            return true
+        }
         animateQueueChange()
         closeQueue()
         returningFromQueue = true
@@ -240,7 +322,9 @@ internal class ClockPlayerOverlay(
         TransitionManager.endTransitions(playerOverlay)
         val transition = TransitionSet().setOrdering(TransitionSet.ORDERING_TOGETHER)
             .addTransition(ChangeBounds().addTarget(playerPanel))
-            .addTransition(Fade().addTarget(queue).addTarget(tvSongName).addTarget(playButton.parent as View))
+            // Do not add queue to Fade: a TransitionManager fade on the queue container leaves
+            // the RecyclerView rows invisible on Android 5.x after the panel grows.
+            .addTransition(Fade().addTarget(tvSongName).addTarget(playButton.parent as View))
             .setDuration(240L)
         TransitionManager.beginDelayedTransition(playerOverlay, transition)
     }
@@ -250,6 +334,8 @@ internal class ClockPlayerOverlay(
         queueOpen = false
         PlayQueueStore.removeListener(queueListener)
         PlayQueueStore.setActive(false)
+        queue.animate().cancel()
+        queue.alpha = 1f
         queue.visibility = View.GONE
         applyColors()
         tvSongName.visibility = View.VISIBLE
@@ -282,9 +368,22 @@ internal class ClockPlayerOverlay(
         playerOverlay.visibility = View.VISIBLE
         onVisibilityChanged()
         fit()
-        if (!wasVisible) playerPanel.revealTransportCard()
-        scheduleOverlayAutoHide()
-        scheduleRefresh()
+        if (!wasVisible) {
+            if (inlinePlayer == null) {
+                playerPanel.revealTransportCard()
+            } else {
+                val target = playerPanel.layoutParams
+                playerPanel.alpha = 0f
+                playerPanel.scaleX = (inlinePlayer.width.toFloat() / target.width).coerceIn(.5f, 1f)
+                playerPanel.scaleY = (inlinePlayer.height.toFloat() / target.height).coerceIn(.35f, 1f)
+                playerPanel.animate().alpha(1f).scaleX(1f).scaleY(1f)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator()).setDuration(240L).start()
+            }
+        }
+        if (inlinePlayer == null) {
+            scheduleOverlayAutoHide()
+            scheduleRefresh()
+        }
     }
 
     fun hide() {
@@ -293,7 +392,7 @@ internal class ClockPlayerOverlay(
         if (playerOverlay.visibility != View.VISIBLE || playerExitAnimation != null) return
         TransitionManager.endTransitions(playerOverlay)
         if (playerPanel.visibility == View.VISIBLE) {
-            val exit = playerPanel.dismissTransportCard { finishHidingPlayerOverlay() }
+            val exit = playerPanel.dismissTransportCard(shiftDown = inlinePlayer == null) { finishHidingPlayerOverlay() }
             playerExitAnimation = exit
             exit.start()
         } else finishHidingPlayerOverlay()
@@ -332,6 +431,7 @@ internal class ClockPlayerOverlay(
             // Use a direct vector so scaled selector children cannot inherit stale bounds.
             playButton.setImageResource(if (showPause) R.drawable.console_round_pause else R.drawable.console_round_play_arrow)
         }
+        maybeShowQueueHint(tvSongName, service?.isMediaPlaying() == true)
         playButton.contentDescription = if (playButton.isSelected) "暂停" else "播放"
     }
 
@@ -357,7 +457,13 @@ internal class ClockPlayerOverlay(
         val secondaryInk = palette?.ink ?: host.colorRole(attr.colorOnSecondaryContainer)
         val secondaryFill = if (palette != null) ColorUtils.blendARGB(panelColor, palette.accent, .15f)
             else host.colorRole(attr.colorSecondaryContainer)
-        val panelFill = ColorUtils.setAlphaComponent(panelColor, if (queueOpen) 250 else if (palette != null) 219 else 242)
+        val panelAlpha = when {
+            queueOpen && inlinePlayer != null -> 255
+            queueOpen -> 250
+            palette != null -> 219
+            else -> 242
+        }
+        val panelFill = ColorUtils.setAlphaComponent(panelColor, panelAlpha)
         val panelBackground = host.materialShape(panelFill, 28)
         val outlineColor = ColorUtils.blendARGB(panelColor, palette?.muted ?: host.colorRole(attr.colorOutline), .28f)
         panelBackground.setStroke(dp(1).toFloat(), outlineColor)

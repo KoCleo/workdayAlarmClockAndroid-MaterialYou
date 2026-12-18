@@ -212,12 +212,13 @@ internal fun View.revealTransportCard() {
         .setInterpolator(OvershootInterpolator(1.35f)).setDuration(360L).start()
 }
 
-internal fun View.dismissTransportCard(onFinished: () -> Unit): ValueAnimator {
+internal fun View.dismissTransportCard(shiftDown: Boolean = true, onFinished: () -> Unit): ValueAnimator {
     animate().cancel()
     val fromAlpha = alpha
     val fromY = translationY
-    val fromScale = scaleX
-    val endY = context.dp(8).toFloat()
+    val fromScaleX = scaleX
+    val fromScaleY = scaleY
+    val endY = if (shiftDown) context.dp(8).toFloat() else fromY
     return ValueAnimator.ofFloat(0f, 1f).apply {
         duration = 160L
         interpolator = android.view.animation.AccelerateInterpolator()
@@ -225,8 +226,8 @@ internal fun View.dismissTransportCard(onFinished: () -> Unit): ValueAnimator {
             val t = it.animatedFraction
             alpha = fromAlpha * (1f - t)
             translationY = fromY + (endY - fromY) * t
-            scaleX = fromScale + (.97f - fromScale) * t
-            scaleY = scaleX
+            scaleX = fromScaleX + (.97f - fromScaleX) * t
+            scaleY = fromScaleY + (.97f - fromScaleY) * t
         }
         addListener(object : android.animation.AnimatorListenerAdapter() {
             private var canceled = false

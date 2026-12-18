@@ -43,6 +43,7 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -236,7 +237,9 @@ class DeskActivity : ScreenShapeActivity() {
             setTextIfChanged(echoView, service.mediaPanelTitle(getString(R.string.clock_idle_title)))
             val position = service?.getPlaybackPosition()
             ensureLyricsRefresh(position)
-            updateProgress(position, service?.getPlaybackDuration() ?: 0, service?.isMediaPlaying() == true)
+            val playing = service?.isMediaPlaying() == true
+            updateProgress(position, service?.getPlaybackDuration() ?: 0, playing)
+            if (!alarmMode && !queueOverlay.isVisible) ClockPlayerOverlay.maybeShowQueueHint(echoView, playing)
             handler.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L)
         }
     }
@@ -427,8 +430,12 @@ class DeskActivity : ScreenShapeActivity() {
         val queueRoot = layoutInflater.inflate(R.layout.clock_player_overlay, root, false) as FrameLayout
         root.addView(queueRoot)
         queueOverlay = ClockPlayerOverlay(this, queueRoot, alignPortraitEdges = { false },
-            useWidePortraitCard = { false }, onExit = {})
-        echoView.setOnClickListener { queueOverlay.openQueue() }
+            useWidePortraitCard = { false }, onExit = {}, inlinePlayer = playerPanel,
+            onSeekPreview = { position ->
+                MeService.me?.previewSeekPosition(position)
+                refreshLyricsBar()
+            })
+        echoView.setOnClickListener { if (!alarmMode) queueOverlay.openQueue() }
         echoView.isFocusable = true
         progressView = findViewById(R.id.desk_progress)
         positionView = findViewById(R.id.desk_position)
@@ -467,7 +474,11 @@ class DeskActivity : ScreenShapeActivity() {
 
         progressView.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) positionView.text = formatMusicTime(progress)
+                if (fromUser) {
+                    positionView.text = formatMusicTime(progress)
+                    MeService.me?.previewSeekPosition(progress)
+                    refreshLyricsBar()
+                }
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {
@@ -476,7 +487,10 @@ class DeskActivity : ScreenShapeActivity() {
             }
 
             override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                MeService.me?.seekPlaybackTo(seekBar?.progress ?: 0)
+                val target = seekBar?.progress ?: 0
+                MeService.me?.previewSeekPosition(target)
+                MeService.me?.seekPlaybackTo(target)
+                refreshLyricsBar()
                 isUserSeeking = false
                 scheduleTransportHide()
             }
@@ -484,7 +498,9 @@ class DeskActivity : ScreenShapeActivity() {
         progressView.setOnKeyListener { _, keyCode, event ->
             if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return@setOnKeyListener false
             if (event.action == KeyEvent.ACTION_UP) {
+                MeService.me?.previewSeekPosition(progressView.progress)
                 MeService.me?.seekPlaybackTo(progressView.progress)
+                refreshLyricsBar()
                 isUserSeeking = false
                 scheduleTransportHide()
                 true
@@ -774,7 +790,11 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     override fun onScreenOutlineChanged() {
-        if (::queueOverlay.isInitialized && queueOverlay.isVisible) queueOverlay.fit()
+        if (::queueOverlay.isInitialized && queueOverlay.isQueueOpen) {
+            OneShotPreDrawListener.add(grid) {
+                if (queueOverlay.isQueueOpen) queueOverlay.fit()
+            }
+        }
         sizePanels()
         if (alarmMode) showAlarmControls(true) else {
             applyConfiguredLayout()
@@ -802,6 +822,7 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     fun showAlarmControls(enabled: Boolean) {
+        if (enabled && ::queueOverlay.isInitialized && queueOverlay.isVisible) queueOverlay.dismissImmediately()
         alarmMode = enabled
         echoRowView.visibility = if (enabled) View.GONE else View.VISIBLE
         controlsView.visibility = if (enabled) View.GONE else View.VISIBLE
@@ -1419,8 +1440,13 @@ class DeskActivity : ScreenShapeActivity() {
 
     override fun dispatchKeyEvent(event: KeyEvent?): Boolean {
         if (event == null) return false
-        if (systemNavigationDialogCount > 0) {
-            return super.dispatchKeyEvent(event)
+        if (systemNavigationDialogCount > 0) return super.dispatchKeyEvent(event)
+        if (::queueOverlay.isInitialized && queueOverlay.isQueueOpen) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT ->
+                    return super.dispatchKeyEvent(event)
+            }
         }
         if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER) {
             when (event.action) {

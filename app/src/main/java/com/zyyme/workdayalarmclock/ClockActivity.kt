@@ -239,7 +239,11 @@ class ClockActivity : ScreenShapeActivity() {
         // 播放器浮层、菜单和全屏手势
         playbackOverlay = ClockPlayerOverlay(this, findViewById(R.id.player_overlay),
             alignPortraitEdges = ::isPortraitWindow, useWidePortraitCard = { isVerticalLayout },
-            onExit = { leaveClock(toConsole = true) }, onVisibilityChanged = ::updateBadgeChrome)
+            onExit = { leaveClock(toConsole = true) }, onVisibilityChanged = ::updateBadgeChrome,
+            onSeekPreview = { position ->
+                MeService.me?.previewSeekPosition(position)
+                refreshLyricsBar(MeService.me?.getPlaybackPosition())
+            })
         setupClockGestures()
         // 亮/暗色按存下来的设置自己上色，跟主题的夜间模式解耦
         applyClockThemeColors()

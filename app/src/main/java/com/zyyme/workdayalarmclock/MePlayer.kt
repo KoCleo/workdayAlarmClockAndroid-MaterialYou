@@ -48,8 +48,10 @@ class MePlayer(
     @Volatile private var seekBaseMs = 0
     @Volatile private var framesWritten = 0L
     @Volatile private var playedBaseFrames = 0
+    // Keeps (sampleRate, seekBaseMs, playedBaseFrames, audioTrack) consistent for UI reads.
+    private val positionLock = Any()
 
-    private var audioTrack: AudioTrack? = null
+    @Volatile private var audioTrack: AudioTrack? = null
     private var appliedVolume = -1f
     private var channels = 2
     private var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
@@ -81,16 +83,24 @@ class MePlayer(
     }
 
     fun currentPosition(): Int {
-        val rate = sampleRate
-        val track = audioTrack
-        if (rate <= 0 || track == null) return seekBaseMs
+        val rate: Int
+        val base: Int
+        val baseFrames: Int
+        val track: AudioTrack?
+        synchronized(positionLock) {
+            rate = sampleRate
+            base = seekBaseMs
+            baseFrames = playedBaseFrames
+            track = audioTrack
+        }
+        if (rate <= 0 || track == null) return base
         val head = try {
             track.playbackHeadPosition
         } catch (_: Exception) {
-            return seekBaseMs
+            return base
         }
-        val played = (head - playedBaseFrames).coerceAtLeast(0)
-        val pos = seekBaseMs + (played.toLong() * 1000L / rate).toInt()
+        val played = (head - baseFrames).coerceAtLeast(0)
+        val pos = base + (played.toLong() * 1000L / rate).toInt()
         return if (durationMs > 0) min(pos, durationMs) else pos
     }
 
@@ -194,14 +204,18 @@ class MePlayer(
                     val changed = sr != sampleRate || ch != channels
                     if (audioTrack != null && changed) {
                         val oldPos = currentPosition()
-                        sampleRate = sr
-                        channels = ch
-                        recreateAudioTrack()
-                        seekBaseMs = oldPos
-                        framesWritten = 0L
+                        synchronized(positionLock) {
+                            sampleRate = sr
+                            channels = ch
+                            recreateAudioTrack()
+                            seekBaseMs = oldPos
+                            framesWritten = 0L
+                        }
                     } else {
-                        sampleRate = sr
-                        channels = ch
+                        synchronized(positionLock) {
+                            sampleRate = sr
+                            channels = ch
+                        }
                     }
                     continue
                 }
@@ -304,10 +318,12 @@ class MePlayer(
             track.release()
             throw IOException("AudioTrack 初始化失败")
         }
-        audioTrack = track
-        appliedVolume = -1f
-        playedBaseFrames = 0
-        eq.setSampleRate(sr.toDouble())
+        synchronized(positionLock) {
+            audioTrack = track
+            appliedVolume = -1f
+            playedBaseFrames = 0
+            eq.setSampleRate(sr.toDouble())
+        }
     }
 
     private fun recreateAudioTrack() {
@@ -352,16 +368,18 @@ class MePlayer(
             }
         }
         eq.reset()
-        seekBaseMs = ms
-        framesWritten = 0L
-        playedBaseFrames = if (track != null) {
-            try {
-                track.playbackHeadPosition
-            } catch (_: Exception) {
+        synchronized(positionLock) {
+            seekBaseMs = ms
+            framesWritten = 0L
+            playedBaseFrames = if (track != null) {
+                try {
+                    track.playbackHeadPosition
+                } catch (_: Exception) {
+                    0
+                }
+            } else {
                 0
             }
-        } else {
-            0
         }
     }
 

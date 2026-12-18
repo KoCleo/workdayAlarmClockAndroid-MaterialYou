@@ -26,10 +26,9 @@ import java.util.Locale
  * 进度全部输出到控制台(logView)
  */
 object MeUpdater {
-    // 语音唤醒插件仍从上游仓库取（release tag 固定为 voicewake）
-    private const val PLUGIN_REPO = "zanjie1999/workdayAlarmClockAndroid"
-    /** APP 更新源仓库：https://github.com/KoCleo/workdayAlarmClockAndroid-MaterialYou */
+    /** 应用与语音唤醒插件的更新源都指向本仓库分叉（插件 release tag 固定为 voicewake） */
     private const val APP_REPO = "KoCleo/workdayAlarmClockAndroid-MaterialYou"
+    private const val PLUGIN_REPO = APP_REPO
     private const val APP_REPO_URL = "https://github.com/$APP_REPO"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$APP_REPO/releases/latest"
     internal const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L

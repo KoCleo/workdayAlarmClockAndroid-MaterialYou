@@ -311,7 +311,8 @@ class MeService : Service() {
     private var requestedLyricSong: LyricSong? = null
     private var lyricTimeline = LyricTimeline.EMPTY
     private var lyricVersion = 0
-    private var lyricPositionMs = 0
+    @Volatile private var lastLyricPositionMs = 0
+    private val lyricDisplayPosition = LyricDisplayPosition()
     // Go can replay the same URL on completion without sending another SONGID.
     private var completedLyrics: Pair<LyricSong, LyricTimeline>? = null
 
@@ -2096,7 +2097,8 @@ class MeService : Service() {
     }
 
     private fun startNewPlayback(url: String, autoPlay: Boolean) {
-        lyricPositionMs = 0
+        lastLyricPositionMs = 0
+        lyricDisplayPosition.clear()
         playbackGeneration++
         retryCount = 0
         lastKnownPositionMs = 0
@@ -2808,8 +2810,12 @@ class MeService : Service() {
     }
 
     fun seekPlaybackTo(positionMs: Int) {
+        val requested = positionMs.coerceAtLeast(0)
+        if (isPlayerControllable() || playerState == PlayerState.PREPARING) {
+            lyricDisplayPosition.startSeek(requested, SystemClock.elapsedRealtime())
+        }
         runOnPlaybackThread {
-            val target = positionMs.coerceAtLeast(0)
+            val target = requested
             if (playerState == PlayerState.PREPARING) {
                 pendingSeekPositionMs = target
                 return@runOnPlaybackThread
@@ -2832,15 +2838,27 @@ class MeService : Service() {
         }
     }
 
+    /** Show the line for a thumb position while the seek bar is being dragged. */
+    fun previewSeekPosition(positionMs: Int) {
+        if (!isPlayerControllable()) return
+        val duration = playbackDurationMs
+        val clamped = positionMs.coerceAtLeast(0).let { if (duration > 0) it.coerceAtMost(duration) else it }
+        lyricDisplayPosition.preview(clamped)
+    }
+
     fun getPlaybackPosition(): Int? {
-        if (!isPlayerControllable()) {
-            return null
-        }
-        return try {
-            activePlayerPosition()
-        } catch (e: IllegalStateException) {
+        val actual = if (!isPlayerControllable()) {
             null
+        } else {
+            try {
+                activePlayerPosition()
+            } catch (e: IllegalStateException) {
+                null
+            }
         }
+        // During a seek both backends keep reporting the old (or 0) position for a moment.
+        // Resolve that through the lyric display state so the clock and lyrics agree on target.
+        return lyricDisplayPosition.resolve(actual, SystemClock.elapsedRealtime())
     }
 
     fun getPlaybackDuration(): Int {
@@ -2851,8 +2869,9 @@ class MeService : Service() {
         if (!MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) return null
         // PREPARING/ERROR can temporarily interrupt position reads during a retry.
         // The position is reset along with lyric ownership for every new track.
-        if (positionMs != null && positionMs >= 0) lyricPositionMs = positionMs
-        return lyricTimeline.textAt(lyricPositionMs)
+        val resolved = lyricDisplayPosition.resolve(positionMs, SystemClock.elapsedRealtime())
+        if (resolved != null && resolved >= 0) lastLyricPositionMs = resolved
+        return lyricTimeline.textAt(resolved ?: lastLyricPositionMs)
     }
 
     fun hasLyrics(): Boolean =
@@ -2871,7 +2890,8 @@ class MeService : Service() {
     }
 
     private fun clearLyrics(clearPending: Boolean = true) {
-        lyricPositionMs = 0
+        lastLyricPositionMs = 0
+        lyricDisplayPosition.clear()
         setLyricSong(null)
         if (clearPending) pendingLyricSong = null
         completedLyrics = null

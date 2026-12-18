@@ -87,7 +87,11 @@ class FaceClockActivity : ScreenShapeActivity() {
             alignPortraitEdges = { it.height > it.width || (it.mode == ScreenMode.SQUARE && it.width == it.height) },
             useWidePortraitCard = { screenShape.geometry.height >= screenShape.geometry.width },
             onExit = { leave(toConsole = true) }, onStopPlayback = ::endAlarm,
-            onVisibilityChanged = ::refreshLyricsBar)
+            onVisibilityChanged = ::refreshLyricsBar,
+            onSeekPreview = { position ->
+                MeService.me?.previewSeekPosition(position)
+                refreshLyricsBar()
+            })
         bindGestures()
     }
 

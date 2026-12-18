@@ -6,6 +6,7 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 
 /** 待播放列表适配器：DeskActivity 和 ClockActivity 共用 */
@@ -34,9 +35,24 @@ class PlayQueueAdapter(
 
     fun submit(list: List<PlayQueueItem>, first: Int) {
         if (list == items && first == firstIndex) return
+        val oldItems = items
+        val oldFirst = firstIndex
+        val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+            override fun getOldListSize(): Int = oldItems.size
+            override fun getNewListSize(): Int = list.size
+            override fun areItemsTheSame(oldPosition: Int, newPosition: Int): Boolean =
+                oldItems[oldPosition].index == list[newPosition].index
+            override fun areContentsTheSame(oldPosition: Int, newPosition: Int): Boolean {
+                val old = oldItems[oldPosition]
+                val new = list[newPosition]
+                return old == new && (old.index == oldFirst) == (new.index == first)
+            }
+        })
         items = list
         firstIndex = first
-        notifyDataSetChanged()
+        // Diff updates keep the RecyclerView anchor stable while pages load or the current
+        // row moves; notifyDataSetChanged used to jump back to the first loaded row.
+        diff.dispatchUpdatesTo(this)
     }
 
     override fun getItemCount(): Int = items.size
