@@ -82,7 +82,6 @@ object StartupAppHelper {
 
     fun startAtBooted(
         context: Context,
-        accessibility: Boolean = false,
         pendingResult: BroadcastReceiver.PendingResult? = null,
         onFinished: (() -> Unit)? = null
     ): StartResult {
@@ -101,7 +100,7 @@ object StartupAppHelper {
                 if (onFinished != null) {
                     onFinished()
                 } else {
-                    startOriginalBootLogic(appContext, accessibility)
+                    startOriginalBootLogic(appContext)
                 }
             } finally {
                 finishPending()
@@ -178,22 +177,15 @@ object StartupAppHelper {
         }
     }
 
-    private fun startOriginalBootLogic(context: Context, accessibility: Boolean) {
+    private fun startOriginalBootLogic(context: Context) {
         Log.v("workdayAlarmClock", "startAtBooted")
         if (!MeSettings.isEnabled(context, MeSettings.KEY_START_ON_BOOT)) {
             Log.v("workdayAlarmClock", "开机启动已关闭")
             return
         }
 
-        if (accessibility) {
-            // 辅助功能服务 开机启动
-            Log.d("workdayAlarmClock", "MyAccessibilityService onServiceConnected startAtBooted")
-            Toast.makeText(context, "使用无障碍服务开机启动咯~", Toast.LENGTH_LONG).show()
-        } else {
-            Toast.makeText(context, "开机启动咯~", Toast.LENGTH_LONG).show()
-        }
-
-        launchInitialDestination(context, accessibility)
+        Toast.makeText(context, "开机启动咯~", Toast.LENGTH_LONG).show()
+        launchInitialDestination(context)
     }
 
     /**
@@ -201,7 +193,7 @@ object StartupAppHelper {
      * Clock mode is enabled by the configured setting; otherwise the normal
      * control console opens.
      */
-    fun launchInitialDestination(context: Context, accessibility: Boolean = false) {
+    fun launchInitialDestination(context: Context) {
         val intent = if (MeSettings.isEnabled(context, MeSettings.KEY_CLOCK) &&
             !MeSettings.isEnabled(context, MeSettings.KEY_NO_SCREEN)
         ) {
@@ -213,9 +205,7 @@ object StartupAppHelper {
             Intent(context, MainActivity::class.java)
         }
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (!accessibility) {
-            intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP)
         context.startActivity(intent)
 
         // 有的开机启动app启动的比较慢，导致最后显示的界面是别的app

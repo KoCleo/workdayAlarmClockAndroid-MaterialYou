@@ -279,31 +279,94 @@ object MeUpdater {
     fun isPluginInstalled(context: Context): Boolean =
         pluginVersionCode(context) >= PLUGIN_MIN_VERSION_CODE
 
-    private data class InstallerWindow(val packageName: String, val deadline: Long)
+    private data class InstallerWindow(val packageName: String?, val deadline: Long,
+        val installClicked: Boolean = false)
     @Volatile private var installerWindow: InstallerWindow? = null
-    private val supportedInstallers = setOf("com.android.packageinstaller", "com.google.android.packageinstaller",
-        "com.miui.packageinstaller", "com.huawei.packageinstaller", "com.hihonor.packageinstaller",
-        "com.coloros.packageinstaller", "com.oppo.packageinstaller", "com.vivo.packageinstaller",
-        "com.bbk.packageinstaller", "com.samsung.android.packageinstaller")
 
-    fun isAutoInstallActive(context: Context, packageName: String): Boolean {
-        val window = installerWindow ?: return false
-        return window.packageName == packageName && android.os.SystemClock.elapsedRealtime() < window.deadline &&
-            MeSettings.isEnabled(context, MeSettings.KEY_AUTO_UPDATE)
+    /** 安装器窗口状态落盘：安装自身时进程会被系统杀掉，重启后仍要能点「打开/完成」。 */
+    private fun installPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences("me_updater_install", Context.MODE_PRIVATE)
+
+    private fun loadInstallerWindow(context: Context): InstallerWindow? {
+        installerWindow?.let { return it }
+        val p = installPrefs(context)
+        val deadline = p.getLong("deadline", 0L)
+        if (deadline <= 0L) return null
+        val window = InstallerWindow(p.getString("pkg", null), deadline, p.getBoolean("clicked", false))
+        installerWindow = window
+        return window
     }
 
-    fun clearAutoInstall() { installerWindow = null }
+    private fun saveInstallerWindow(context: Context, window: InstallerWindow?) {
+        installerWindow = window
+        val editor = installPrefs(context).edit()
+        if (window == null) editor.clear() else editor
+            .putString("pkg", window.packageName)
+            .putLong("deadline", window.deadline)
+            .putBoolean("clicked", window.installClicked)
+        editor.commit()
+    }
+
+    /**
+     * 是否处于本应用刚拉起安装器的窗口期。安装器的包名各 ROM 不一样，解析不到时允许任何
+     * 包名（安装器页面本身还会核对应用名）；手动「立即更新」和无障碍确认共用这一状态。
+     */
+    fun isAutoInstallActive(context: Context, packageName: String): Boolean {
+        val window = loadInstallerWindow(context) ?: return false
+        if (android.os.SystemClock.elapsedRealtime() >= window.deadline) {
+            saveInstallerWindow(context, null)
+            return false
+        }
+        val expected = window.packageName
+        return expected == null || expected == packageName || packageName.contains("installer", ignoreCase = true)
+    }
+
+    /** 已点过系统安装器的「安装」，接下来等待「打开/完成」页。 */
+    fun markInstallClicked(context: Context) {
+        val window = loadInstallerWindow(context) ?: return
+        saveInstallerWindow(context, window.copy(
+            deadline = android.os.SystemClock.elapsedRealtime() + 180_000L,
+            installClicked = true))
+    }
+
+    fun isInstallClicked(context: Context): Boolean = loadInstallerWindow(context)?.installClicked == true
+
+    fun clearAutoInstall(context: Context) { saveInstallerWindow(context, null) }
 
     @Suppress("DEPRECATION")
-    private fun isSignedUpdate(context: Context, apk: File): Boolean = runCatching {
-        val pm = context.packageManager
-        val installed = pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES)
-        val archive = pm.getPackageArchiveInfo(apk.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
-            ?: return false
-        val currentSignatures = installed.signatures?.toSet().orEmpty()
-        currentSignatures.isNotEmpty() && archive.signatures?.toSet() == currentSignatures &&
-            archive.versionCode > installed.versionCode
-    }.getOrDefault(false)
+    private fun isSignedUpdate(context: Context, apk: File): Boolean {
+        try {
+            val pm = context.packageManager
+            if (Build.VERSION.SDK_INT >= 28) {
+                val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+                val installed = pm.getPackageInfo(context.packageName, flags)
+                val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
+                val current = installed.signingInfo?.apkContentsSigners
+                    ?.map { it.toByteArray().toList() }?.toSet().orEmpty()
+                val next = archive?.signingInfo?.apkContentsSigners
+                    ?.map { it.toByteArray().toList() }?.toSet().orEmpty()
+                val ok = current.isNotEmpty() && current == next && archive != null &&
+                    archive.longVersionCode > installed.longVersionCode
+                if (!ok) log("更新包校验失败：已装 v${installed.longVersionCode} 签名${current.size}，" +
+                    "安装包 v${archive?.longVersionCode} 签名${next.size}，大小${apk.length()}")
+                return ok
+            } else {
+                val flags = android.content.pm.PackageManager.GET_SIGNATURES
+                val installed = pm.getPackageInfo(context.packageName, flags)
+                val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
+                val current = installed.signatures?.map { it.toByteArray().toList() }?.toSet().orEmpty()
+                val next = archive?.signatures?.map { it.toByteArray().toList() }?.toSet().orEmpty()
+                val ok = current.isNotEmpty() && current == next && archive != null &&
+                    archive.versionCode > installed.versionCode
+                if (!ok) log("更新包校验失败：已装 v${installed.versionCode} 签名${current.size}，" +
+                    "安装包 v${archive?.versionCode} 签名${next.size}，大小${apk.length()}")
+                return ok
+            }
+        } catch (e: Exception) {
+            log("更新包校验出错：${e.message}")
+            return false
+        }
+    }
 
     private fun doUpdate(context: Context, silent: Boolean = false) {
         val currentVersion = versionName(context)
@@ -322,10 +385,16 @@ object MeUpdater {
         if (silent) {
             if (MeSettings.isEnabled(context, MeSettings.KEY_AUTO_UPDATE)) silentInstallAndRestart(context, apk)
         } else if (accessibility) {
-            if (MeSettings.isEnabled(context, MeSettings.KEY_AUTO_UPDATE) && canInstallPackages(context) &&
-                isSignedUpdate(context, apk)) install(context, apk, autoInstall = true)
+            if (MeSettings.isEnabled(context, MeSettings.KEY_AUTO_UPDATE)) {
+                if (isSignedUpdate(context, apk)) {
+                    install(context, apk, autoInstall = true)
+                } else {
+                    log("更新包签名或版本校验未通过，跳过自动安装")
+                }
+            }
         } else {
-            install(context, apk)
+            // 手动「立即更新／检查更新」：只要有可用的无障碍服务，就让系统安装器弹出后自动点安装。
+            install(context, apk, autoInstall = MeAccessibilityService.isEnabled(context))
         }
     }
 
@@ -343,8 +412,10 @@ object MeUpdater {
                 if (!MeSettings.isEnabled(appContext, MeSettings.KEY_AUTO_UPDATE)) return@Thread
                 when {
                     hasSuBinary() && requestRootPermission() -> installUpdate(appContext, info, silent = true)
-                    MeAccessibilityService.isRunning && canInstallPackages(appContext) ->
+                    MeAccessibilityService.isEnabled(appContext) -> {
+                        log("Root 未授权，改用无障碍确认安装")
                         installUpdate(appContext, info, silent = false, accessibility = true)
+                    }
                     else -> log("发现新版本，请在菜单选择「立即更新」")
                 }
             } catch (e: Exception) {
@@ -518,7 +589,7 @@ object MeUpdater {
     }
 
     private fun install(context: Context, apk: File, forPlugin: Boolean = false, autoInstall: Boolean = false) {
-        clearAutoInstall()
+        clearAutoInstall(context)
         if (!canInstallPackages(context)) {
             // 记下来，用户授权完回到前台自动继续装
             pendingApk = apk
@@ -541,15 +612,16 @@ object MeUpdater {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             if (autoInstall) {
+                // 不要强制指定 component：Android 11+ 的包可见性可能让 resolveActivity 返回 null。
+                // 能解析到就记下包名，解析不到也照样让系统安装器弹出，无障碍按窗口期 + 应用名确认。
                 val installer = intent.resolveActivity(context.packageManager)
-                if (installer == null || installer.packageName !in supportedInstallers) return
-                intent.component = installer
-                installerWindow = InstallerWindow(installer.packageName, android.os.SystemClock.elapsedRealtime() + 120_000L)
+                saveInstallerWindow(context, InstallerWindow(installer?.packageName,
+                    android.os.SystemClock.elapsedRealtime() + 180_000L))
             }
             log("开始安装 ${apk.name}")
             context.startActivity(intent)
         } catch (e: Exception) {
-            clearAutoInstall()
+            clearAutoInstall(context)
             log("调起安装失败：${e.message}")
             e.printStackTrace()
         }
@@ -566,7 +638,8 @@ object MeUpdater {
             return
         }
         if (!canInstallPackages(context)) return
-        install(context, apk, pendingIsPlugin)
+        val autoInstall = !pendingIsPlugin && MeAccessibilityService.isEnabled(context)
+        install(context, apk, pendingIsPlugin, autoInstall)
     }
 
     private fun canInstallPackages(context: Context): Boolean {

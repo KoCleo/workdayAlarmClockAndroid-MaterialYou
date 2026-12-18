@@ -1,11 +1,13 @@
 package com.zyyme.workdayalarmclock
 
 import android.accessibilityservice.AccessibilityService
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
@@ -59,6 +61,24 @@ class MeAccessibilityService : AccessibilityService() {
 
         val isRunning: Boolean get() = instance != null
 
+        /**
+         * 系统设置里是否启用了本无障碍服务。即使服务实例还没连上（进程刚被拉起），
+         * 也应当继续拉起安装器；服务连接后自然能收到安装器事件。
+         */
+        fun isEnabled(context: android.content.Context): Boolean {
+            if (instance != null) return true
+            val enabled = try {
+                Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            } catch (_: Exception) {
+                null
+            } ?: return false
+            val target = ComponentName(context, MeAccessibilityService::class.java)
+            return enabled.split(':').any { entry ->
+                val cn = ComponentName.unflattenFromString(entry.trim()) ?: return@any false
+                cn.packageName == target.packageName && cn.className == target.className
+            }
+        }
+
         // 热点任务的截止时间，防止平时浏览设置页时被误触发
         @Volatile
         private var apTaskDeadline = 0L
@@ -75,6 +95,8 @@ class MeAccessibilityService : AccessibilityService() {
      * findAccessibilityNodeInfosByText 是子串匹配，一个名字就能同时命中两者。
      */
     private val installButtons = arrayOf("安装", "Install", "更新", "Update")
+    private val openButtons = arrayOf("打开", "Open")
+    private val doneButtons = arrayOf("完成", "Done")
 
     /**
      * 各 ROM 对热点的叫法，按优先级排列。
@@ -222,31 +244,92 @@ class MeAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 仅确认本应用的自动更新安装。
+     * 仅确认本应用的自动更新安装（自动更新与手动「立即更新」共用）。
+     * 安装完成后继续点「打开」直接启动新版本；没有「打开」就点「完成」并自行拉起主界面。
      */
     private fun handleInstaller() {
         val rootNode = rootInActiveWindow ?: return
         val installer = rootNode.packageName?.toString() ?: return
         if (!MeUpdater.isAutoInstallActive(this, installer)) return
-        if (rootNode.findAccessibilityNodeInfosByText(appName).none { it.text?.toString() == appName }) return
 
-        for (text in installButtons) {
-            val nodes = rootNode.findAccessibilityNodeInfosByText(text)
-            for (node in nodes) {
-                // 只认文本完全相同的节点，避免点到「安装包信息」之类的描述
-                if (node.text?.toString()?.trim() != text) continue
-                if (!node.isClickable) continue
-                val now = System.currentTimeMillis()
-                if (lastClickText == text && now - lastClickTime < CLICK_INTERVAL_MS) return
-                if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    MeUpdater.clearAutoInstall()
-                    lastClickTime = now
-                    lastClickText = text
-                    Log.d(TAG, "自动点击安装器按钮：$text")
+        if (MeUpdater.isInstallClicked(this)) {
+            for (text in openButtons) {
+                if (clickNodeByText(rootNode, text)) {
+                    MeUpdater.clearAutoInstall(this)
+                    Log.d(TAG, "自动点击安装完成按钮：$text")
                     return
                 }
             }
+            for (text in doneButtons) {
+                if (clickNodeByText(rootNode, text)) {
+                    MeUpdater.clearAutoInstall(this)
+                    Log.d(TAG, "自动点击安装完成按钮：$text")
+                    launchAfterInstall()
+                    return
+                }
+            }
+            return
         }
+
+        // 安装确认页必须显示本应用（安装器可能把版本号拼在应用名后面，所以用包含判断）
+        val aboutUs = rootNode.findAccessibilityNodeInfosByText(appName)
+            .any { it.text?.toString()?.contains(appName) == true } ||
+            rootNode.findAccessibilityNodeInfosByText(packageName)
+                .any { it.text?.toString()?.contains(packageName) == true }
+        if (!aboutUs) return
+
+        for (text in installButtons) {
+            if (clickNodeByText(rootNode, text)) {
+                MeUpdater.markInstallClicked(this)
+                Log.d(TAG, "自动点击安装器按钮：$text")
+                return
+            }
+        }
+    }
+
+    /** 点击文本完全相同的可点节点（或它最近的可点容器）；1 秒内同一按钮不重复点。 */
+    private fun clickNodeByText(rootNode: AccessibilityNodeInfo, text: String): Boolean {
+        val nodes = rootNode.findAccessibilityNodeInfosByText(text)
+        for (node in nodes) {
+            // 只认文本完全相同的节点，避免点到「安装包信息」「安装完成」之类的描述
+            if (node.text?.toString()?.trim() != text) continue
+            // 有些安装器的文字节点本身不可点，可点击的是外层按钮容器
+            val target = clickableTarget(node) ?: continue
+            val now = System.currentTimeMillis()
+            if (lastClickText == text && now - lastClickTime < CLICK_INTERVAL_MS) return false
+            if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                lastClickTime = now
+                lastClickText = text
+                return true
+            }
+        }
+        return false
+    }
+
+    /** 点「完成」后安装器会关闭，补一次主界面启动（点「打开」时由系统直接启动）。 */
+    private fun launchAfterInstall() {
+        try {
+            val intent = packageManager.getLaunchIntentForPackage(packageName) ?: return
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "安装完成后启动应用失败", e)
+        }
+    }
+
+    /** 从文字节点向上找最近的可点击容器；找不到时退回文字节点自身再试一次。 */
+    private fun clickableTarget(start: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var node: AccessibilityNodeInfo? = start
+        var depth = 0
+        while (node != null && depth <= 4) {
+            val clickable = node.isClickable ||
+                (Build.VERSION.SDK_INT >= 21 && node.actionList.orEmpty()
+                    .any { it.id == AccessibilityNodeInfo.ACTION_CLICK })
+            if (clickable) return node
+            node = node.parent
+            depth++
+        }
+        return start
     }
 
     override fun onInterrupt() {
@@ -575,8 +658,8 @@ class MeAccessibilityService : AccessibilityService() {
         if (System.currentTimeMillis() < apTaskDeadline) {
             Handler(Looper.getMainLooper()).postDelayed({ handleSettings() }, 1500L)
         }
-        // 辅助功能服务 开机启动
-        StartupAppHelper.startAtBooted(this, accessibility = true)
+        // 自动更新安装完成后本应用进程可能被重启；服务重连时补点一次「打开/完成」
+        Handler(Looper.getMainLooper()).postDelayed({ handleInstaller() }, 1200L)
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
