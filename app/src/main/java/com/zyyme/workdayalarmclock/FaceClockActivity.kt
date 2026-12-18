@@ -9,12 +9,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
 import android.view.GestureDetector
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.util.TypedValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import kotlin.math.abs
@@ -31,6 +33,8 @@ class FaceClockActivity : ScreenShapeActivity() {
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var face: FaceClockView
+    private lateinit var lyrics: ClockLyricView
+    private var lyricsEnabled = false
     private lateinit var playbackOverlay: ClockPlayerOverlay
     private var style = ClockStyle.FLIP
     private var alarm = false
@@ -48,6 +52,15 @@ class FaceClockActivity : ScreenShapeActivity() {
             postTick(now)
         }
     }
+    private val lyricTick = object : Runnable {
+        override fun run() {
+            if (!resumed) return
+            refreshLyricsBar()
+            val playingWithLyrics = MeService.me?.let { it.isMediaPlaying() && it.hasLyrics() } == true
+            handler.postDelayed(this, if (playingWithLyrics) 250L else 1000L)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         style = ClockStyle.fromName(savedInstanceState?.getString(STYLE))?.takeIf { it.isExtraFace } ?: intentStyle()
@@ -59,13 +72,22 @@ class FaceClockActivity : ScreenShapeActivity() {
         val frame = FrameLayout(this)
         face = FaceClockView(this)
         frame.addView(face, FrameLayout.LayoutParams(-1, -1))
+        lyrics = ClockLyricView(this).apply {
+            id = R.id.face_lyrics
+            isSingleLine = true
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            visibility = View.INVISIBLE
+        }
+        frame.addView(lyrics, FrameLayout.LayoutParams(1, 1))
         val controls = layoutInflater.inflate(R.layout.clock_player_overlay, frame, false) as FrameLayout
         frame.addView(controls)
         setContentView(frame)
         playbackOverlay = ClockPlayerOverlay(this, controls,
             alignPortraitEdges = { it.height > it.width || (it.mode == ScreenMode.SQUARE && it.width == it.height) },
             useWidePortraitCard = { screenShape.geometry.height >= screenShape.geometry.width },
-            onExit = { leave(toConsole = true) }, onStopPlayback = ::endAlarm)
+            onExit = { leave(toConsole = true) }, onStopPlayback = ::endAlarm,
+            onVisibilityChanged = ::refreshLyricsBar)
         bindGestures()
     }
 
@@ -99,6 +121,9 @@ class FaceClockActivity : ScreenShapeActivity() {
         if (!alarm) MeService.me?.requestNextWakeRefresh()
         com.zyyme.workdayalarmclock.camera.AmbientBrightnessController.applyLatestTo(window)
         applyOptions()
+        lyricsEnabled = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+        MeService.me?.syncLyricsSetting()
+        handler.post(lyricTick)
         fullscreen()
         if (alarm) playbackOverlay.show(keepVisible = true)
     }
@@ -106,6 +131,7 @@ class FaceClockActivity : ScreenShapeActivity() {
     override fun onPause() {
         resumed = false
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(lyricTick)
         playbackOverlay.dismissImmediately()
         releaseSound()
         super.onPause()
@@ -124,6 +150,7 @@ class FaceClockActivity : ScreenShapeActivity() {
     override fun onScreenOutlineChanged() {
         if (!::face.isInitialized) return
         face.updateOutline(screenShape.geometry)
+        fitLyrics()
         playbackOverlay.fit()
     }
 
@@ -148,12 +175,40 @@ class FaceClockActivity : ScreenShapeActivity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val palette = FaceOptions.palette(this, style)
         face.configure(style, palette)
+        lyrics.setTextColor(palette.ink)
         playbackOverlay.useFacePalette(palette)
         val ticking = style == ClockStyle.ANALOG && FaceOptions.enabled(this, style, FaceOptions.TICK)
         if (ticking && sound == null) loadSound() else if (!ticking) releaseSound()
         tickInterval = if (ticking || FaceOptions.enabled(this, style, FaceOptions.SECONDS) ||
             FaceOptions.choice(this, style, FaceOptions.OLED) != 0) 1000L else 60_000L
         postTick(System.currentTimeMillis())
+    }
+
+    internal fun refreshLyricsBar() {
+        if (!resumed || !::lyrics.isInitialized) return
+        val service = MeService.me
+        val line = if (lyricsEnabled && service != null) {
+            val text = service.getCurrentLyric(service.getPlaybackPosition()).orEmpty()
+            text.substringBefore('\n')
+        } else ""
+        if (lyrics.text.toString() != line) lyrics.text = line
+        val hasLine = line.isNotEmpty()
+        val target = if (hasLine && !playbackOverlay.isVisible) View.VISIBLE else View.INVISIBLE
+        if (lyrics.visibility != target) lyrics.visibility = target
+        val reserveLyricBand = lyricsEnabled && service?.hasLyrics() == true
+        face.setLyricBandTop(if (reserveLyricBand) (lyrics.layoutParams as FrameLayout.LayoutParams).topMargin else null)
+    }
+
+    private fun fitLyrics() {
+        val shape = screenShape.geometry
+        val height = (lyrics.lineHeight + dp(5)).coerceAtMost(shape.height)
+        val edge = dp(8)
+        val desiredWidth = minOf(dp(280), (shape.width * .69f).toInt())
+        val top = shape.safeTop(shape.height - height - edge, height, desiredWidth, edge)
+        val width = minOf(desiredWidth, shape.bandWidth(top.toFloat(), (top + height).toFloat(), edge))
+        lyrics.layoutParams = FrameLayout.LayoutParams(width.coerceAtLeast(1), height,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = top }
+        refreshLyricsBar()
     }
 
     private fun postTick(now: Long) {

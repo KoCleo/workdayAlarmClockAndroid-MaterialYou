@@ -197,7 +197,7 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     /**
-     * 歌词条的内容：这首歌有歌词就一直走歌词（当前这句没字就空着），
+     * 歌词条的内容：这首歌有歌词就优先展示歌词，遇到空标记时保留上一句，
      * 只有这首歌完全没有歌词时才显示天气预警信息。
      * 双语歌词在服务解析歌词文本时已经用换行拼接；单语歌词保持原样。
      */
@@ -208,15 +208,6 @@ class DeskActivity : ScreenShapeActivity() {
             return service.getCurrentLyric(position).orEmpty()
         }
         return service.weatherAlText
-    }
-
-    /**
-     * 歌词条是否常驻占位：这首歌有歌词（哪怕当前这句没字），或者有天气预警信息。
-     */
-    private fun lyricsBarWanted(): Boolean {
-        if (XiaozhiCaption.active) return true
-        val service = MeService.me ?: return false
-        return (lyricsEnabled && service.hasLyrics()) || service.weatherAlText.isNotEmpty()
     }
 
     private fun applyLyricsBarText(position: Int?) {
@@ -758,8 +749,8 @@ class DeskActivity : ScreenShapeActivity() {
 
     private fun updateLyricsLayout() {
         if (!::lyricsHost.isInitialized || !::lyricsView.isInitialized) return
-        lyricsView.visibility = if (loadLyricsPosition() != LYRICS_NONE && lyricsBarWanted() &&
-            lyricsView.text.isNotEmpty()) View.VISIBLE else View.GONE
+        val target = if (loadLyricsPosition() != LYRICS_NONE && lyricsView.text.isNotEmpty()) View.VISIBLE else View.GONE
+        if (lyricsView.visibility != target) lyricsView.visibility = target
     }
 
     private fun slotFrames(): List<FrameLayout> = listOf(

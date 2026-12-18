@@ -145,6 +145,8 @@ class ClockStyleSettingsActivity : ScreenShapeActivity() {
             toggle("显示数字刻度", FaceOptions.NUMBERS, default = true)
         )
         return face + listOf(
+            MaterialMenuEntry(0, faceGroup, "显示歌词",
+                checked = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS), settingKey = MeSettings.KEY_LYRICS),
             choice(FACE_PALETTE, "主题", FaceOptions.PALETTE, FaceOptions.paletteNames),
             toggle(if (style == ClockStyle.FLIP) "显示分隔线" else "显示辅助刻度",
                 FaceOptions.DIVIDER, appearanceGroup, default = true),

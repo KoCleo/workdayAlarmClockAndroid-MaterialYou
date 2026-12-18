@@ -70,8 +70,6 @@ import kotlin.math.sqrt
  * 维持工作咩闹钟二进制文件运行
  */
 class MeService : Service() {
-    private data class LyricLine(val timeMs: Int, val text: String)
-
     private enum class PlayerState {
         IDLE,
         PREPARING,
@@ -296,11 +294,14 @@ class MeService : Service() {
     private var lastKnownPositionMs = 0
     private var playbackDurationMs = 0
     private var pendingSeekPositionMs: Int? = null
-    @Volatile private var currentSongId: String? = null
-    @Volatile private var lyricSongId: String? = null
-    @Volatile private var lyricLines = emptyList<LyricLine>()
-    @Volatile private var lyricVersion = 0
-    @Volatile private var hasPendingSongId = false
+    private var pendingLyricSong: LyricSong? = null
+    private var currentLyricSong: LyricSong? = null
+    private var requestedLyricSong: LyricSong? = null
+    private var lyricTimeline = LyricTimeline.EMPTY
+    private var lyricVersion = 0
+    private var lyricPositionMs = 0
+    // Go can replay the same URL on completion without sending another SONGID.
+    private var completedLyrics: Pair<LyricSong, LyricTimeline>? = null
 
     // 存一下真实的屏幕尺寸，给fbinfo用
     var fbinfoX = 0
@@ -1704,26 +1705,22 @@ class MeService : Service() {
                 cmdLastMsg = s
             }
             if (s.startsWith("SONGID ")) {
-                val songId = s.substring(7).trim().toLongOrNull()
-                if (songId != null && songId > 0) {
-                    hasPendingSongId = true
-                    synchronized(this) {
-                        currentSongId = songId.toString()
-                        lyricSongId = null
-                        lyricLines = emptyList()
-                        lyricVersion++
-                    }
-                    syncLyricsSetting()
-                } else {
-                    hasPendingSongId = false
-                    print2LogView("歌曲ID无效: $s")
+                val song = LyricSong.fromProtocol(s.substring(7))
+                runOnPlaybackThread { pendingLyricSong = song }
+            } else if (s.startsWith("PLAY ") || s.startsWith("LOAD ")) {
+                val url = s.substring(5)
+                val autoPlay = s.startsWith("PLAY ")
+                runOnPlaybackThread {
+                    val song = pendingLyricSong
+                    pendingLyricSong = null
+                    // Duplicate LOAD/PLAY commands can also omit SONGID. An unrelated URL
+                    // must never inherit the previous song's lyrics.
+                    val replay = completedLyrics?.takeIf { url == lastUrl && (song == null || song == it.first) }
+                    completedLyrics = null
+                    setLyricSong(song ?: replay?.first ?: currentLyricSong.takeIf { url == lastUrl },
+                        replay?.second ?: LyricTimeline.EMPTY)
+                    startNewPlayback(url, autoPlay)
                 }
-            } else if (s.startsWith("PLAY ")) {
-                playUrl(s.substring(5), true, hasPendingSongId)
-                hasPendingSongId = false
-            } else if (s.startsWith("LOAD ")) {
-                playUrl(s.substring(5), false, hasPendingSongId)
-                hasPendingSongId = false
             } else if (s.startsWith("VOL ")) {
                 val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                 val per = s.substring(4).toInt()
@@ -2014,21 +2011,24 @@ class MeService : Service() {
     /**
      * 播放器播放url
      */
-    fun playUrl(url:String, autoPlay:Boolean, keepLyrics:Boolean = false) {
-        if (!keepLyrics) {
-            clearLyrics()
-        }
+    fun playUrl(url: String, autoPlay: Boolean) {
         runOnPlaybackThread {
-            playbackGeneration++
-            retryCount = 0
-            lastKnownPositionMs = 0
-            playbackDurationMs = 0
-            pendingSeekPositionMs = null
-            playWhenReady = autoPlay
-            resumeAfterAudioFocusGain = false
-            lastUrl = url
-            startPlaybackAttempt(playbackGeneration, url, 0)
+            clearLyrics()
+            startNewPlayback(url, autoPlay)
         }
+    }
+
+    private fun startNewPlayback(url: String, autoPlay: Boolean) {
+        lyricPositionMs = 0
+        playbackGeneration++
+        retryCount = 0
+        lastKnownPositionMs = 0
+        playbackDurationMs = 0
+        pendingSeekPositionMs = null
+        playWhenReady = autoPlay
+        resumeAfterAudioFocusGain = false
+        lastUrl = url
+        startPlaybackAttempt(playbackGeneration, url, 0)
     }
 
     private fun startPlaybackAttempt(generation: Int, url: String, resumePositionMs: Int) {
@@ -2245,7 +2245,9 @@ class MeService : Service() {
         lastKnownPositionMs = 0
         playbackDurationMs = 0
         pendingSeekPositionMs = null
-        clearLyrics()
+        val replayLyrics = currentLyricSong?.let { it to lyricTimeline }
+        clearLyrics(clearPending = false)
+        if (!fromError) completedLyrics = replayLyrics
 
         print2LogView(if (fromError) "play重试失败，跳到下一首" else "play播放完成")
         onPause()
@@ -2533,66 +2535,55 @@ class MeService : Service() {
     }
 
     fun getCurrentLyric(positionMs: Int?): String? {
-        if (positionMs == null || !MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) {
-            return null
-        }
-        val lines = lyricLines
-        if (lines.isEmpty()) return null
-        val result = lines.binarySearchBy(positionMs + 200) { it.timeMs }
-        val index = if (result >= 0) result else -result - 2
-        return if (index >= 0) lines[index].text else ""
+        if (!MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) return null
+        // PREPARING/ERROR can temporarily interrupt position reads during a retry.
+        // The position is reset along with lyric ownership for every new track.
+        if (positionMs != null && positionMs >= 0) lyricPositionMs = positionMs
+        return lyricTimeline.textAt(lyricPositionMs)
     }
 
-    /**
-     * 当前这首歌有没有歌词（与播到哪一句无关），用于让歌词条常驻占位。
-     */
-    fun hasLyrics(): Boolean {
-        return MeSettings.isEnabled(this, MeSettings.KEY_LYRICS) && lyricLines.isNotEmpty()
-    }
+    fun hasLyrics(): Boolean =
+        !lyricTimeline.isEmpty && MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
 
-    @Synchronized
     fun syncLyricsSetting() {
         if (!MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) {
-            clearLyrics(false)
+            // Keep the song ID and any already loaded lyrics while the display is disabled.
             return
         }
-        val songId = currentSongId
-        if (songId != null && lyricSongId != songId) {
-            loadLyrics(songId)
+        val song = currentLyricSong ?: return
+        if (song.supportsLyrics && lyricTimeline.isEmpty && requestedLyricSong != song) {
+            requestedLyricSong = song
+            requestLyrics(song, ++lyricVersion, attempt = 1)
         }
     }
 
-    @Synchronized
-    private fun clearLyrics(clearSongId: Boolean = true) {
-        lyricVersion++
-        lyricSongId = null
-        lyricLines = emptyList()
-        if (clearSongId) {
-            currentSongId = null
-            hasPendingSongId = false
-        }
+    private fun clearLyrics(clearPending: Boolean = true) {
+        lyricPositionMs = 0
+        setLyricSong(null)
+        if (clearPending) pendingLyricSong = null
+        completedLyrics = null
     }
 
-    private fun loadLyrics(songId: String) {
-        val version = synchronized(this) {
+    private fun setLyricSong(song: LyricSong?, restored: LyricTimeline = LyricTimeline.EMPTY) {
+        if (currentLyricSong != song) {
             lyricVersion++
-            lyricSongId = songId
-            lyricLines = emptyList()
-            lyricVersion
+            currentLyricSong = song
+            requestedLyricSong = null
+            lyricTimeline = restored
         }
-        requestLyrics(songId, version, attempt = 1)
+        syncLyricsSetting()
     }
 
-    private fun isCurrentLyricRequest(songId: String, version: Int): Boolean =
-        version == lyricVersion && currentSongId == songId &&
-            MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+    private fun isCurrentLyricRequest(song: LyricSong, version: Int): Boolean =
+        version == lyricVersion && currentLyricSong == song
 
-    private fun requestLyrics(songId: String, version: Int, attempt: Int) {
+    private fun requestLyrics(song: LyricSong, version: Int, attempt: Int) {
+        // Playback identity and request results are both applied on the main thread.
+        if (!isCurrentLyricRequest(song, version)) return
         Thread {
             var connection: HttpURLConnection? = null
             try {
-                if (!isCurrentLyricRequest(songId, version)) return@Thread
-                connection = URL("http://music.163.com/api/song/lyric?lv=-1&tv=-1&id=$songId")
+                connection = URL("http://music.163.com/api/song/lyric?lv=-1&tv=-1&id=${song.id}")
                     .openConnection() as HttpURLConnection
                 UnsafeHttps.configure(connection)
                 connection.connectTimeout = 8000
@@ -2604,43 +2595,27 @@ class MeService : Service() {
                 val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
                 val code = json.optInt("code", HttpURLConnection.HTTP_OK)
                 if (code == 429 || code in 500..599) throw IOException("Lyrics API $code")
-                val result = if (json.optBoolean("pureMusic")) {
-                    emptyList()
-                } else {
-                    val original = parseLyric(json.optJSONObject("lrc")?.optString("lyric").orEmpty())
-                    val translated = parseLyric(json.optJSONObject("tlyric")?.optString("lyric").orEmpty())
-                        .associateBy { it.timeMs }
-                    val hasTranslation = translated.values.any { it.text.isNotBlank() }
-                    original.map { line ->
-                        val translatedLine = translated[line.timeMs]
-                        val translation = translatedLine?.text
-                        when {
-                            line.text.isBlank() -> line
-                            !translation.isNullOrBlank() && translation != line.text -> {
-                                line.copy(text = line.text + "\n" + translation)
-                            }
-                            translatedLine != null -> line
-                            // 双语歌词可能只有部分原文行能在 tlyric 中找到对应翻译，
-                            // 这些行也保留双语布局所需的末尾换行；单语歌词不补换行。
-                            hasTranslation -> line.copy(text = line.text + "\n")
-                            else -> line
-                        }
+                val result = if (json.optBoolean("pureMusic")) LyricTimeline.EMPTY else LyricTimeline.fromLrc(
+                    json.optJSONObject("lrc")?.optString("lyric").orEmpty(),
+                    json.optJSONObject("tlyric")?.optString("lyric").orEmpty()
+                )
+                mainHandler.post {
+                    if (isCurrentLyricRequest(song, version)) {
+                        lyricTimeline = result
+                        ClockActivity.me?.refreshLyricsBar()
+                        DeskActivity.me?.refreshLyricsBar()
+                        FaceClockActivity.visible?.refreshLyricsBar()
                     }
                 }
-
-                // 切歌后丢弃旧请求返回的歌词
-                synchronized(this) {
-                    if (isCurrentLyricRequest(songId, version)) lyricLines = result
-                }
             } catch (e: Exception) {
-                if (isCurrentLyricRequest(songId, version)) {
-                    if (attempt < 3) {
-                        mainHandler.postDelayed({ requestLyrics(songId, version, attempt + 1) }, attempt * 1500L)
-                    } else {
-                        synchronized(this) {
-                            if (isCurrentLyricRequest(songId, version)) lyricSongId = null
+                mainHandler.post {
+                    if (isCurrentLyricRequest(song, version)) {
+                        if (attempt < 3) {
+                            mainHandler.postDelayed({ requestLyrics(song, version, attempt + 1) }, attempt * 1500L)
+                        } else {
+                            requestedLyricSong = null
+                            print2LogView("获取歌词失败: ${e.message}")
                         }
-                        print2LogView("获取歌词失败: ${e.message}")
                     }
                 }
             } finally {
@@ -2649,32 +2624,9 @@ class MeService : Service() {
         }.start()
     }
 
-    private fun parseLyric(text: String): List<LyricLine> {
-        val timeRegex = Regex("\\[(\\d+):(\\d{2})(?:[.:](\\d{1,3}))?]")
-        val offset = Regex("\\[offset:([+-]?\\d+)]", RegexOption.IGNORE_CASE)
-            .find(text)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        val result = mutableListOf<LyricLine>()
-
-        // 一行可能对应多个时间点
-        text.lineSequence().forEach { row ->
-            val times = timeRegex.findAll(row).toList()
-            if (times.isEmpty()) return@forEach
-            val content = row.substring(times.last().range.last + 1).trim()
-            times.forEach { match ->
-                val fraction = match.groupValues[3].padEnd(3, '0').take(3).toInt()
-                val timeMs = (match.groupValues[1].toInt() * 60000 +
-                    match.groupValues[2].toInt() * 1000 + fraction + offset).coerceAtLeast(0)
-                result.add(LyricLine(timeMs, content))
-            }
-        }
-        return result.groupBy { it.timeMs }
-            .map { it.value.last() }
-            .sortedBy { it.timeMs }
-    }
-
     private fun stopPlayback(resetProgress: Boolean = true) {
-        clearLyrics()
         runOnPlaybackThread {
+            clearLyrics()
             playbackGeneration++
             releasePlayer()
             playerState = PlayerState.IDLE
@@ -2708,8 +2660,8 @@ class MeService : Service() {
             }
             return
         }
-        clearLyrics()
         runOnPlaybackThread {
+            clearLyrics()
             playbackGeneration++
             releasePlayer()
             playerState = PlayerState.IDLE

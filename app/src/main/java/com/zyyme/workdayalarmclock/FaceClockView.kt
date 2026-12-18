@@ -47,6 +47,7 @@ internal class FaceClockView(context: Context) : View(context) {
     private var flipStart = 0L
     private var secondsFlipStart = 0L
     private var metadata = ""
+    private var lyricBandTop: Int? = null
     private var format: SimpleDateFormat? = null
 
     fun configure(selected: ClockStyle, colors: FaceOptions.Palette) {
@@ -70,6 +71,12 @@ internal class FaceClockView(context: Context) : View(context) {
 
     fun updateOutline(shape: ScreenOutline) {
         outline = shape
+        invalidate()
+    }
+
+    fun setLyricBandTop(top: Int?) {
+        if (top == lyricBandTop) return
+        lyricBandTop = top
         invalidate()
     }
 
@@ -137,8 +144,9 @@ internal class FaceClockView(context: Context) : View(context) {
             stacked -> .03f
             else -> .10f
         }
-        val center = (h - footer) / 2f
-        val availableHeight = h - 2f * insetY - footer
+        val bottom = lyricBandTop?.toFloat() ?: h
+        val center = (bottom - footer) / 2f
+        val availableHeight = bottom - 2f * insetY - footer
         val widthLimit = if (stacked) w * .83f else (w - gap - shortEdge * .09f) / 2f
         val heightLimit = if (stacked) (availableHeight - gap) / 2f else availableHeight
         val maxSide = minOf(heightLimit, widthLimit)
@@ -261,7 +269,9 @@ internal class FaceClockView(context: Context) : View(context) {
         if (showNumbers) {
             label(canvas, "12", centerX, centerY - verticalReach, numeralSize, numeralColor, numeralFont)
             label(canvas, "3", centerX + horizontalReach, centerY, numeralSize, numeralColor, numeralFont)
-            label(canvas, "6", centerX, centerY + verticalReach, numeralSize, numeralColor, numeralFont)
+            val bottomNumeralY = lyricBandTop?.let { minOf(centerY + verticalReach, it - numeralSize * .52f) }
+                ?: (centerY + verticalReach)
+            label(canvas, "6", centerX, bottomNumeralY, numeralSize, numeralColor, numeralFont)
             label(canvas, "9", centerX - horizontalReach, centerY, numeralSize, numeralColor, numeralFont)
         }
 

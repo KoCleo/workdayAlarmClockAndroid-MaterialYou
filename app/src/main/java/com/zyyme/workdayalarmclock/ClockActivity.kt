@@ -149,7 +149,7 @@ class ClockActivity : ScreenShapeActivity() {
     }
 
     /**
-     * 顶部歌词条的内容：这首歌有歌词就一直走歌词（当前这句没字就空着），
+     * 顶部歌词条的内容：这首歌有歌词就优先展示歌词，遇到空标记时保留上一句，
      * 只有这首歌完全没有歌词时才显示天气预警信息。
      */
     private fun lyricsBarText(position: Int?): String {
@@ -161,9 +161,13 @@ class ClockActivity : ScreenShapeActivity() {
         return service.weatherAlText
     }
 
-    /**
-     * 这首歌有歌词（哪怕当前这句没字），或者有天气预警信息时，顶部歌词条才占位。
-     */
+    internal fun refreshLyricsBar(position: Int? = MeService.me?.getPlaybackPosition()) {
+        if (!::playbackOverlay.isInitialized) return
+        val label = findViewById<TextView>(R.id.tv_top)
+        setTextIfChanged(label, lyricsBarText(position))
+        updateLyricVisibility(label)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         me = this
         MeSettings.ensureFlagsLoaded(this)
@@ -278,15 +282,12 @@ class ClockActivity : ScreenShapeActivity() {
                 val millis = service?.getPlaybackPosition()
                 val duration = service?.getPlaybackDuration() ?: 0
                 circularMusicProgress.setProgress(millis, duration)
-                val lyric = lyricsBarText(millis)
-                setTextIfChanged(tvTop, lyric)
-                updateLyricVisibility(tvTop)
+                refreshLyricsBar(millis)
                 if (SystemClock.elapsedRealtime() >= showMsgUntil) {
                     setTextIfChanged(tvDate, if (showSeconds) "${now[2]} 秒" else "")
                     tvDate.visibility = if (showSeconds && !badgeMode) View.VISIBLE else View.INVISIBLE
                 }
-                if (showLyrics && millis != null && service?.hasLyrics() == true &&
-                    !playbackOverlay.isVisible) {
+                if (showLyrics && millis != null && service?.hasLyrics() == true) {
                     timeHandler.postDelayed(this, 250)
                 } else {
                     timeHandler.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)
@@ -525,8 +526,7 @@ class ClockActivity : ScreenShapeActivity() {
     private fun onClockTapped() = playbackOverlay.show()
 
     private fun updateLyricVisibility(view: TextView = findViewById(R.id.tv_top)) {
-        val cardVisible = playbackOverlay.isVisible
-        val visible = view.text.isNotEmpty() && !cardVisible
+        val visible = view.text.isNotEmpty() && !(badgeMode && playbackOverlay.isVisible)
         view.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
