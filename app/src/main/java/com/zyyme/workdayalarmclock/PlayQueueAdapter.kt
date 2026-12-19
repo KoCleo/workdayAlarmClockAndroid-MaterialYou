@@ -6,7 +6,9 @@ import androidx.core.view.ViewCompat
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 
@@ -64,7 +66,7 @@ class PlayQueueAdapter(
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_queue_row, parent, false)
-        return Holder(view as TextView)
+        return Holder(view)
     }
 
     override fun onBindViewHolder(holder: Holder, position: Int) {
@@ -79,8 +81,23 @@ class PlayQueueAdapter(
             if (current) selectedFill else Color.TRANSPARENT, ink, 0))
         holder.name.isFocusable = true
         holder.name.paint.isFakeBoldText = current
-        holder.name.setOnClickListener { onClick(item) }
+        // 正在播放的那条在右侧显示收藏红心
+        holder.like.visibility = if (current) View.VISIBLE else View.GONE
+        holder.like.setOnClickListener(if (current) {
+            object : View.OnClickListener {
+                override fun onClick(v: View?) {
+                    MeService.me?.toGo("like")
+                    Toast.makeText(holder.itemView.context, "收藏成功", Toast.LENGTH_SHORT).show()
+                }
+            }
+        } else {
+            null
+        })
+        holder.itemView.setOnClickListener { onClick(item) }
     }
 
-    class Holder(val name: TextView) : RecyclerView.ViewHolder(name)
+    class Holder(root: View) : RecyclerView.ViewHolder(root) {
+        val name: TextView = root.findViewById(R.id.tv_queue_name)
+        val like: ImageView = root.findViewById(R.id.iv_queue_like)
+    }
 }
