@@ -5,6 +5,7 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ObjectAnimator
 import android.animation.PropertyValuesHolder
+import android.app.TimePickerDialog
 import androidx.appcompat.app.AlertDialog
 import com.google.android.material.color.DynamicColors
 import com.google.android.material.R.attr
@@ -12,6 +13,7 @@ import com.google.android.material.textfield.TextInputLayout
 import android.app.admin.DevicePolicyManager
 import android.app.role.RoleManager
 import android.content.ComponentName
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
@@ -49,6 +51,7 @@ import kotlin.system.exitProcess
 import androidx.core.net.toUri
 import com.zyyme.workdayalarmclock.applist.AppListActivity
 import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
+import com.zyyme.workdayalarmclock.camera.LightSensorScreenController
 import com.zyyme.workdayalarmclock.notification.MeNotificationListenerService
 import com.zyyme.workdayalarmclock.wake.WakeWordDefaults
 import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
@@ -784,32 +787,40 @@ class MainActivity : ScreenShapeActivity() {
     }
 
     private fun openDeviceAdminSettings() {
-        val devicePolicyManager = getSystemService(DEVICE_POLICY_SERVICE) as DevicePolicyManager
-        val adminComponentName = ComponentName(this, MeDeviceAdminReceiver::class.java)
-        if (devicePolicyManager.isAdminActive(adminComponentName)) {
-            try {
-                startActivity(Intent("android.settings.DEVICE_ADMIN_SETTINGS"))
-                Toast.makeText(this, "熄屏权限已授权", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                try {
-                    startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
-                    Toast.makeText(this, "请在安全设置中打开设备管理应用", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
-                }
+        try {
+            val devicePolicyManager = getSystemService(DEVICE_POLICY_SERVICE) as? DevicePolicyManager
+            if (devicePolicyManager == null) {
+                Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
+                return
             }
-            return
-        }
+            val adminComponentName = ComponentName(this, MeDeviceAdminReceiver::class.java)
+            if (devicePolicyManager.isAdminActive(adminComponentName)) {
+                try {
+                    startActivity(Intent("android.settings.DEVICE_ADMIN_SETTINGS"))
+                    Toast.makeText(this, "熄屏权限已授权", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
+                        Toast.makeText(this, "请在安全设置中打开设备管理应用", Toast.LENGTH_LONG).show()
+                    } catch (e: Exception) {
+                        Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
+                    }
+                }
+                return
+            }
 
-        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
-            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponentName)
-            putExtra(
-                DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "远程锁屏需要这个权限"
-            )
+            val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+                putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponentName)
+                putExtra(
+                    DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+                    "远程锁屏需要这个权限"
+                )
+            }
+            startActivity(intent)
+            Toast.makeText(this,"请激活设备管理员权限\n远程锁屏需要这个权限\n卸载app需要在这里卸载", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "打开设备管理员设置失败", Toast.LENGTH_LONG).show()
         }
-        startActivity(intent)
-        Toast.makeText(this,"请激活设备管理员权限\n远程锁屏需要这个权限\n卸载app需要在这里卸载", Toast.LENGTH_LONG).show()
     }
 
     private fun hasDeviceAdminPermission(): Boolean {
@@ -818,8 +829,17 @@ class MainActivity : ScreenShapeActivity() {
     }
 
     private fun openAccessibilitySettings() {
-        startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        Toast.makeText(this, "请开启${getString(R.string.app_name)}辅助功能", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            Toast.makeText(this, "请开启${getString(R.string.app_name)}辅助功能", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+                Toast.makeText(this, "请在系统设置中开启辅助功能", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "打开辅助功能设置失败", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     private fun toggleCameraServer(currentlyChecked: Boolean) {
@@ -1013,6 +1033,21 @@ class MainActivity : ScreenShapeActivity() {
             text = "启用自动亮度"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
         }
+        // 没有环境光传感器硬件时不显示这两项
+        var lightSensorFields: Pair<EditText, EditText>? = null
+        if (LightSensorScreenController.hasLightSensor(this)) {
+            val lightWakeLux = numberInput(
+                "留空不启用",
+                MeSettings.getString(this, MeSettings.KEY_LIGHT_SENSOR_WAKE_LUX, "")
+            )
+            addNumberField("环境光传感器亮屏lux", lightWakeLux)
+            val lightCloseLux = numberInput(
+                "留空不启用",
+                MeSettings.getString(this, MeSettings.KEY_LIGHT_SENSOR_CLOSE_LUX, "")
+            )
+            addNumberField("环境光传感器熄屏lux", lightCloseLux)
+            lightSensorFields = lightWakeLux to lightCloseLux
+        }
         container.addView(enabledSwitch)
         val faceWakeSwitch = MaterialSwitch(this).apply {
             applyDialogBodyTextSize()
@@ -1084,6 +1119,54 @@ class MainActivity : ScreenShapeActivity() {
             true
         )
         addNumberField("检测间隔（分钟，可小数，0连续）", interval)
+        fun timeInput(key: String): EditText {
+            val parsed = ScreenTimer.parseTime(MeSettings.getString(this, key, ""))
+            return EditText(this).apply {
+                hint = "留空不启用"
+                isFocusable = false
+                isFocusableInTouchMode = false
+                isCursorVisible = false
+                isClickable = true
+                setSingleLine(true)
+                setText(if (parsed != null) ScreenTimer.formatTime(parsed) else "")
+            }
+        }
+        val timerOnInput = timeInput(MeSettings.KEY_SCREEN_TIMER_ON)
+        val timerOffInput = timeInput(MeSettings.KEY_SCREEN_TIMER_OFF)
+        fun bindTimePicker(input: EditText) {
+            input.setOnClickListener {
+                val parsed = ScreenTimer.parseTime(input.text.toString())
+                val now = java.util.Calendar.getInstance()
+                val picker = TimePickerDialog(
+                    this,
+                    { _, hour, minute ->
+                        input.setText(ScreenTimer.formatTime(hour * 100 + minute))
+                        val on = ScreenTimer.parseTime(timerOnInput.text.toString())
+                        val off = ScreenTimer.parseTime(timerOffInput.text.toString())
+                        if (on != null && off != null && on == off) {
+                            timerOnInput.setText("")
+                            timerOffInput.setText("")
+                            Toast.makeText(
+                                this,
+                                "定时亮屏和定时熄屏时间相同，已清空",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    parsed?.div(100) ?: now.get(java.util.Calendar.HOUR_OF_DAY),
+                    parsed?.rem(100) ?: now.get(java.util.Calendar.MINUTE),
+                    true
+                )
+                picker.setButton(DialogInterface.BUTTON_NEUTRAL, "清除") { _, _ ->
+                    input.setText("")
+                }
+                picker.show()
+            }
+        }
+        bindTimePicker(timerOnInput)
+        bindTimePicker(timerOffInput)
+        addNumberField("定时亮屏", timerOnInput)
+        addNumberField("定时熄屏", timerOffInput)
         val brightnessStatus = TextView(this).apply {
             applyDialogBodyTextSize()
             setTextColor(colorRole(com.google.android.material.R.attr.colorOnSurfaceVariant))
@@ -1103,13 +1186,16 @@ class MainActivity : ScreenShapeActivity() {
             ) {
                 MeService.me?.startAmbientBrightnessPreview()
             }
+            // 弹窗期间环境光传感器只读数显示，不执行亮屏熄屏
+            MeService.me?.beginLightSensorPreview()
             val statusUpdater = object : Runnable {
                 override fun run() {
                     if (!dialog.isShowing) return
                     val level = MeService.me?.ambientBrightnessLevel() ?: 4
                     val value = MeService.me?.ambientBrightnessValue() ?: 255
                     val faceStatus = MeService.me?.ambientFaceStatus() ?: "未开启"
-                    val status = "当前等级 $level，系统亮度 $value，人脸：$faceStatus"
+                    val lux = MeService.me?.ambientLightLux()?.let { "，环境光${it.toInt()}lux" } ?: ""
+                    val status = "当前等级 $level，系统亮度 $value，人脸：$faceStatus$lux"
                     if (brightnessStatus.text != status) brightnessStatus.text = status
                     mainHandler.postDelayed(this, 500L)
                 }
@@ -1129,6 +1215,16 @@ class MainActivity : ScreenShapeActivity() {
                     interval.error = "请输入大于等于0的分钟数"
                     return@setOnClickListener
                 }
+                val lightWakeText = lightSensorFields?.first?.text?.toString()?.trim().orEmpty()
+                val lightCloseText = lightSensorFields?.second?.text?.toString()?.trim().orEmpty()
+                if (lightWakeText.isNotEmpty() && LightSensorScreenController.parseLux(lightWakeText) == null) {
+                    lightSensorFields?.first?.error = "请输入大于等于0的整数"
+                    return@setOnClickListener
+                }
+                if (lightCloseText.isNotEmpty() && LightSensorScreenController.parseLux(lightCloseText) == null) {
+                    lightSensorFields?.second?.error = "请输入大于等于0的整数"
+                    return@setOnClickListener
+                }
 
                 MeSettings.setInt(this, MeSettings.KEY_CAMERA_BRIGHTNESS_1, levels[0])
                 MeSettings.setInt(this, MeSettings.KEY_CAMERA_BRIGHTNESS_2, levels[1])
@@ -1143,16 +1239,31 @@ class MainActivity : ScreenShapeActivity() {
                 )
                 MeSettings.setInt(this, MeSettings.KEY_CAMERA_AUTO_WAKE_LEVEL, wake)
                 MeSettings.setString(this, MeSettings.KEY_CAMERA_BRIGHTNESS_INTERVAL, intervalValue.trim())
+                var timerOn = ScreenTimer.parseTime(timerOnInput.text.toString())?.let { ScreenTimer.storeTime(it) }.orEmpty()
+                var timerOff = ScreenTimer.parseTime(timerOffInput.text.toString())?.let { ScreenTimer.storeTime(it) }.orEmpty()
+                if (timerOn.isNotEmpty() && timerOn == timerOff) {
+                    timerOn = ""
+                    timerOff = ""
+                    Toast.makeText(this, "定时亮屏和定时熄屏时间相同，已清空", Toast.LENGTH_SHORT).show()
+                }
+                MeSettings.setString(this, MeSettings.KEY_SCREEN_TIMER_ON, timerOn)
+                MeSettings.setString(this, MeSettings.KEY_SCREEN_TIMER_OFF, timerOff)
                 MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_FACE_WAKE, faceWakeSwitch.isChecked)
+                lightSensorFields?.let { (wakeInput, closeInput) ->
+                    MeSettings.setString(this, MeSettings.KEY_LIGHT_SENSOR_WAKE_LUX, wakeInput.text.toString().trim())
+                    MeSettings.setString(this, MeSettings.KEY_LIGHT_SENSOR_CLOSE_LUX, closeInput.text.toString().trim())
+                }
 
                 val shouldEnable = enabledSwitch.isChecked
                 MeSettings.setEnabled(this, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS, shouldEnable)
                 MeService.me?.syncAmbientBrightnessSetting()
+                ScreenTimer.sync(this)
                 dialog.dismiss()
             }
             dialog.setOnDismissListener {
                 mainHandler.removeCallbacks(statusUpdater)
                 MeService.me?.stopAmbientBrightnessPreview()
+                MeService.me?.endLightSensorPreview()
             }
         }
         dialog.show()

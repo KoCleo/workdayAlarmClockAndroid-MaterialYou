@@ -12,6 +12,8 @@ import android.graphics.BitmapFactory
 import android.hardware.Camera
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.net.wifi.WifiConfiguration
 import android.net.wifi.WifiManager
@@ -34,6 +36,7 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.zyyme.workdayalarmclock.applist.AppListActivity
 import com.zyyme.workdayalarmclock.camera.AmbientBrightnessController
+import com.zyyme.workdayalarmclock.camera.LightSensorScreenController
 import com.zyyme.workdayalarmclock.camera.CameraSizes
 import com.zyyme.workdayalarmclock.camera.CameraStreamFormat
 import com.zyyme.workdayalarmclock.camera.CameraStreamKey
@@ -273,6 +276,7 @@ class MeService : Service() {
     @Volatile private var framebufferStreaming = false
     @Volatile private var screenOffWhenStreamStop = false
     private lateinit var ambientBrightness: AmbientBrightnessController
+    private lateinit var lightSensorScreen: LightSensorScreenController
     private val mainHandler = Handler(Looper.getMainLooper())
     private val periodicUpdateCheck = object : Runnable {
         override fun run() {
@@ -386,6 +390,12 @@ class MeService : Service() {
         ambientBrightness = AmbientBrightnessController(this) { message ->
             print2LogView(message)
         }
+        lightSensorScreen = LightSensorScreenController(
+            this,
+            { message -> print2LogView(message) },
+            { onResult -> ambientBrightness.confirmScreenOffByCamera(onResult) }
+        )
+        lightSensorScreen.syncSettings()
     }
 
 
@@ -462,7 +472,12 @@ class MeService : Service() {
         }
         if (startAction == ACTION_PREWAKE) {
             // 和 SCREENON 命令走同一套屏幕唤醒锁；只点亮屏幕，不启动任何 Activity。
-            mainHandler.post { wakeScreen() }
+            // 已有网络就不亮屏，没网才亮屏帮助 WiFi 重连。
+            if (hasNetwork()) {
+                print2LogView("预唤醒：已有网络，不点亮屏幕")
+            } else {
+                mainHandler.post { wakeScreen() }
+            }
         }
         if (me != null) {
             // 服务已经在跑，如果是定时器请求给个wake
@@ -506,6 +521,7 @@ class MeService : Service() {
         notificationTitle = getString(R.string.app_name)
 
         syncAmbientBrightnessSetting()
+        ScreenTimer.sync(applicationContext)
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
         syncCameraServerSetting()
         // 小智模块只需要上下文 + 宿主回调，放在"可能提前 return"之前接上
@@ -914,7 +930,9 @@ class MeService : Service() {
                 framebufferStreaming = active
                 FramebufferFrameRenderer.setStreaming(active)
                 mainHandler.post { DeskActivity.me?.setFramebufferStreaming(active) }
-                if (screenOffWhenStreamStop && !active && !ambientBrightness.markScreenKeptOnForAlarm()) {
+                if (screenOffWhenStreamStop && !active && !ambientBrightness.markScreenKeptOnForAlarm() &&
+                    !(::lightSensorScreen.isInitialized && lightSensorScreen.isWakeConditionMet())
+                ) {
                     print2LogView("流停止且不满足亮屏条件 熄屏")
                     requestScreenOff()
                 }
@@ -1010,6 +1028,7 @@ class MeService : Service() {
             print2LogView("摄像头权限未授权，自动亮度未启动")
         }
         ambientBrightness.syncSettings()
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.syncSettings()
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
     }
 
@@ -1018,6 +1037,9 @@ class MeService : Service() {
     fun ambientBrightnessValue(): Int = ambientBrightness.currentSystemBrightness()
 
     fun ambientFaceStatus(): String = ambientBrightness.faceStatusText()
+
+    fun ambientLightLux(): Float? =
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.latestLux else null
 
     /**
      * 设备状态，一行紧凑 JSON，给小智的 MCP 工具直接当文本返回。
@@ -1400,8 +1422,10 @@ class MeService : Service() {
                 DeskActivity.me?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             }
         }
-        // 满足亮屏条件的会标记成因条件而亮
-        if (!ambientBrightness.markScreenKeptOnForAlarm()) {
+        // 满足亮屏条件的会标记成因条件而亮（环境光满足亮屏条件同样不熄屏）
+        if (!ambientBrightness.markScreenKeptOnForAlarm() &&
+            !(::lightSensorScreen.isInitialized && lightSensorScreen.isWakeConditionMet())
+        ) {
             if (framebufferStreaming) {
                 // 流停止且不满足亮屏条件后熄屏
                 screenOffWhenStreamStop = true
@@ -1463,6 +1487,14 @@ class MeService : Service() {
 
     fun setAmbientPreviewFaceWakeEnabled(enabled: Boolean) {
         ambientBrightness.setPreviewFaceWakeEnabled(enabled)
+    }
+
+    fun beginLightSensorPreview() {
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.beginPreview()
+    }
+
+    fun endLightSensorPreview() {
+        if (::lightSensorScreen.isInitialized) lightSensorScreen.endPreview()
     }
 
     private fun cameraFeaturesEnabled(): Boolean {
@@ -1533,6 +1565,9 @@ class MeService : Service() {
         if (::ambientBrightness.isInitialized) {
             ambientBrightness.shutdown()
         }
+        if (::lightSensorScreen.isInitialized) {
+            lightSensorScreen.shutdown()
+        }
         cancelAutoBackToClock()
         startupClockReturnRunnable?.let { mainHandler.removeCallbacks(it) }
         startupClockReturnRunnable = null
@@ -1571,6 +1606,18 @@ class MeService : Service() {
         super.onDestroy()
         // 不知道为什么服务进程不退出 给他退出强制回收掉
         System.exit(0)
+    }
+
+    /** 当前是否有可用的已连接网络（Wi-Fi、移动数据等都算） */
+    private fun hasNetwork(): Boolean {
+        val cm = applicationContext.getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val network = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(network) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+        @Suppress("DEPRECATION")
+        return cm.activeNetworkInfo?.isConnected == true
     }
 
     @Suppress("DEPRECATION")
