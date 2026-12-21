@@ -1,24 +1,39 @@
 package com.zyyme.workdayalarmclock
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.view.ActionMode
+import android.view.HapticFeedbackConstants
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.widget.Toast
 import androidx.appcompat.widget.AppCompatEditText
 
 /**
  * 控制台日志视图。
  *
- * 文字选择/复制完全使用系统原生 EditText 的选中柄与操作菜单（复制/全选）。
- * 为解决之前大段可选 TextView 每次 setText 整段重排导致的卡顿，
- * 这里更新日志时只对发生变化的区间做 Editable.replace，不再整段 setText。
+ * 性能：更新日志时只对发生变化的区间做 Editable.replace，不再整段 setText。
  *
- * 原生长按会按“词”选择（日志里往往整段连在一起，会被识别成一大段），
- * 这里在长按回调里先把选区设成手指按下的那一行并返回 false，
- * 随后 TextView/Editor 沿用这个选区进入原生拖选并弹出系统文字操作栏。
+ * 复制：选区高亮由 TextView/Editor 原生绘制，复制菜单使用系统
+ * 原生浮动 ActionMode（复制 / 全选），复制动作走 TextView 原生
+ * onTextContextMenuItem(android.R.id.copy)。
+ *
+ * 注意：部分精简 ROM 缺少 ICU 中文分词词典，系统原生选中柄在计算
+ * 中文词边界时会抛 MissingResourceException 崩溃（Editor$SelectionHandleView）。
+ * 所以这里自行处理触摸长按并选中按下的那一行，直接启动原生的浮动 ActionMode，
+ * 不再走会创建选中柄的 Editor.performLongClick 流程。
  */
 class ConsoleLogView @JvmOverloads constructor(
     context: Context,
@@ -26,10 +41,15 @@ class ConsoleLogView @JvmOverloads constructor(
 ) : AppCompatEditText(context, attrs) {
 
     private var rawText = ""
+    private var downX = 0f
     private var downY = 0f
+    private var actionMode: ActionMode? = null
+    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     val logText: String
         get() = rawText
+
+    private val longPressRunnable = Runnable { performLongPress() }
 
     init {
         setBackgroundColor(Color.TRANSPARENT)
@@ -43,41 +63,188 @@ class ConsoleLogView @JvmOverloads constructor(
         setPadding(0, 0, 0, 0)
         isCursorVisible = false
         setTextIsSelectable(true)
-        // 不可编辑、不弹输入法，但保留原生文字选择与复制。
+        // 不可编辑、不弹输入法，但保留原生文字绘制与选区高亮。
         keyListener = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             showSoftInputOnFocus = false
         }
-        setOnLongClickListener {
-            // 先选中手指按下的那一行；返回 false 让 TextView 继续走原生长按流程，
-            // Editor 检测到已有选区后不会重新按词选择，而是直接进入原生拖选。
-            selectPressedLine()
-            false
-        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-            downY = event.y
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                removeCallbacks(longPressRunnable)
+                postDelayed(longPressRunnable, ViewConfiguration.getLongPressTimeout().toLong())
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (dx * dx + dy * dy > touchSlop * touchSlop) {
+                    removeCallbacks(longPressRunnable)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPressRunnable)
+                return true
+            }
         }
-        return super.onTouchEvent(event)
+        return true
+    }
+
+    override fun performLongClick(): Boolean {
+        performLongPress()
+        return true
+    }
+
+    private fun performLongPress() {
+        if (!isAttachedToWindow) return
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (!selectPressedLine()) return
+        startCopyActionMode()
     }
 
     /** 选中手指按下位置所在的那一行（界面上显示的一行，自动折行也算一行）。 */
-    private fun selectPressedLine() {
-        val layout = layout ?: return
-        val text = text ?: return
-        if (layout.lineCount <= 0 || text.isEmpty()) return
+    private fun selectPressedLine(): Boolean {
+        val layout = layout ?: return false
+        val text = text ?: return false
+        if (layout.lineCount <= 0 || text.isEmpty()) return false
         val localY = (downY - totalPaddingTop + scrollY)
             .coerceIn(0f, (layout.height - 1).coerceAtLeast(0).toFloat())
         val line = layout.getLineForVertical(localY.toInt())
         var start = layout.getLineStart(line)
         var end = layout.getLineEnd(line)
         if (end > start && text[end - 1] == '\n') end--
-        // 空行也选住换行符，保证已有选区，避免 Editor 退回按词选择
+        // 空行也选住换行符，保证有选区。
         if (end == start && start < text.length) end = start + 1
-        if (end <= start) return
+        if (end <= start) return false
+        requestFocus()
         setSelection(start, end)
+        return true
+    }
+
+    private fun startCopyActionMode() {
+        val previous = actionMode
+        actionMode = null
+        previous?.finish()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            actionMode = startActionMode(object : ActionMode.Callback2() {
+                override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean =
+                    populateCopyMenu(mode, menu)
+
+                override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+
+                override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean =
+                    handleCopyAction(mode, item)
+
+                override fun onDestroyActionMode(mode: ActionMode) = handleCopyModeDestroyed(mode)
+
+                override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+                    fillContentRect(outRect)
+                }
+            }, ActionMode.TYPE_FLOATING)
+        } else {
+            actionMode = startActionMode(object : ActionMode.Callback {
+                override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean =
+                    populateCopyMenu(mode, menu)
+
+                override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
+
+                override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean =
+                    handleCopyAction(mode, item)
+
+                override fun onDestroyActionMode(mode: ActionMode) = handleCopyModeDestroyed(mode)
+            })
+        }
+    }
+
+    private fun populateCopyMenu(mode: ActionMode, menu: Menu): Boolean {
+        menu.add(Menu.NONE, android.R.id.copy, 0, android.R.string.copy)
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        menu.add(Menu.NONE, android.R.id.selectAll, 1, android.R.string.selectAll)
+            .setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        mode.title = null
+        mode.subtitle = null
+        mode.titleOptionalHint = true
+        return true
+    }
+
+    private fun handleCopyAction(mode: ActionMode, item: MenuItem): Boolean {
+        return when (item.itemId) {
+            android.R.id.copy -> {
+                val start = selectionStart
+                val end = selectionEnd
+                if (start < 0 || end < 0 || start == end) {
+                    false
+                } else {
+                    val text = text
+                    if (!isFocused) requestFocus()
+                    val copied = if (isFocused && text != null) {
+                        onTextContextMenuItem(android.R.id.copy)
+                    } else {
+                        // 极端情况下视图拿不到焦点时，仍复制当前选区，避免原生复制退化为整段文本
+                        if (text == null) false else {
+                            val from = minOf(start, end).coerceIn(0, text.length)
+                            val to = maxOf(start, end).coerceIn(from, text.length)
+                            val manager = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            manager.setPrimaryClip(ClipData.newPlainText(null, text.subSequence(from, to)))
+                            true
+                        }
+                    }
+                    if (copied) {
+                        Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
+                    }
+                    mode.finish()
+                    copied
+                }
+            }
+            android.R.id.selectAll -> {
+                val text = text
+                if (text == null || text.isEmpty()) {
+                    false
+                } else {
+                    if (!isFocused) requestFocus()
+                    setSelection(0, text.length)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) mode.invalidateContentRect()
+                    true
+                }
+            }
+            else -> false
+        }
+    }
+
+    private fun handleCopyModeDestroyed(mode: ActionMode) {
+        if (actionMode !== mode) return
+        actionMode = null
+        val text = text ?: return
+        val end = selectionEnd.coerceIn(0, text.length)
+        if (selectionStart != selectionEnd) {
+            setSelection(end)
+            invalidate()
+        }
+    }
+
+    private fun fillContentRect(outRect: Rect) {
+        val layout = layout ?: return
+        val text = text ?: return
+        val start = minOf(selectionStart, selectionEnd)
+        val end = maxOf(selectionStart, selectionEnd)
+        if (start < 0 || end <= start || end > text.length) return
+        val path = Path()
+        layout.getSelectionPath(start, end, path)
+        val bounds = RectF()
+        path.computeBounds(bounds, true)
+        val xOffset = compoundPaddingLeft - scrollX
+        val yOffset = extendedPaddingTop - scrollY
+        outRect.set(
+            (bounds.left + xOffset).toInt(),
+            (bounds.top + yOffset).toInt(),
+            (bounds.right + xOffset).toInt(),
+            (bounds.bottom + yOffset).toInt()
+        )
     }
 
     fun setLogText(text: String) {
@@ -95,6 +262,13 @@ class ConsoleLogView @JvmOverloads constructor(
         var suffix = 0
         while (suffix < minLen - prefix && old[old.length - 1 - suffix] == text[text.length - 1 - suffix]) suffix++
         editable.replace(prefix, old.length - suffix, text.substring(prefix, text.length - suffix))
+    }
+
+    override fun onDetachedFromWindow() {
+        removeCallbacks(longPressRunnable)
+        actionMode?.finish()
+        actionMode = null
+        super.onDetachedFromWindow()
     }
 
     private fun resolveColor(attr: Int, fallback: Int): Int {
