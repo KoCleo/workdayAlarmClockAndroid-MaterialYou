@@ -7,13 +7,16 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.util.AttributeSet
 import android.util.TypedValue
-import android.view.ActionMode
-import android.view.Menu
-import android.view.MenuItem
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.widget.LinearLayout
+import android.widget.PopupWindow
+import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.ceil
 
@@ -23,7 +26,7 @@ import kotlin.math.ceil
  * 低端设备上大段 textIsSelectable 的 TextView 每次 setText 都要整段布局/重绘，
  * 日志一多 onDraw 会卡好几秒。这里只保存纯文本、按宽度折行，
  * onDraw 时只绘制当前 ScrollView 可见的那几行。
- * 长按可以选中一行，再通过操作栏复制；「全选」可复制整段日志。
+ * 长按选中一行后，会弹出「复制此行 / 复制全部」的小浮窗（不依赖系统 ActionMode）。
  */
 class ConsoleLogView @JvmOverloads constructor(
     context: Context,
@@ -33,10 +36,10 @@ class ConsoleLogView @JvmOverloads constructor(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         typeface = Typeface.MONOSPACE
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
-        color = resolveTextColor(context, com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
+        color = resolveColor(context, com.google.android.material.R.attr.colorOnSurface, Color.WHITE)
     }
     private val selectionPaint = Paint().apply {
-        color = resolveTextColor(context, com.google.android.material.R.attr.colorPrimaryContainer, 0xFF42A5F5.toInt())
+        color = resolveColor(context, com.google.android.material.R.attr.colorPrimaryContainer, 0xFF42A5F5.toInt())
         alpha = 0x66
     }
     private val fontMetrics = paint.fontMetrics
@@ -52,7 +55,7 @@ class ConsoleLogView @JvmOverloads constructor(
     private var lastTouchY = 0f
     private var selectionStart = -1
     private var selectionEnd = -1
-    private var actionMode: ActionMode? = null
+    private var copyPopup: PopupWindow? = null
 
     val logText: String
         get() = rawText
@@ -66,7 +69,8 @@ class ConsoleLogView @JvmOverloads constructor(
 
     fun setLogText(text: String) {
         if (text == rawText) return
-        finishActionMode()
+        dismissCopyPopup()
+        clearSelection()
         rawText = text
         rebuildLines()
         requestLayout()
@@ -155,53 +159,75 @@ class ConsoleLogView @JvmOverloads constructor(
 
     private fun beginSelection(touchY: Float) {
         if (visualLines.isEmpty()) return
-        finishActionMode()
+        dismissCopyPopup()
         val line = ((touchY - paddingTop) / lineHeight).toInt().coerceIn(0, visualLines.size - 1)
         selectionStart = line
         selectionEnd = line
         invalidate()
-        actionMode = startActionMode(object : ActionMode.Callback {
-            override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
-                menu.add(0, MENU_COPY, 0, "复制")
-                menu.add(0, MENU_SELECT_ALL, 1, "全选")
-                mode.title = "日志"
-                return true
-            }
-
-            override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = false
-
-            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                return when (item.itemId) {
-                    MENU_COPY -> {
-                        copySelection()
-                        mode.finish()
-                        true
-                    }
-                    MENU_SELECT_ALL -> {
-                        selectAll()
-                        true
-                    }
-                    else -> false
-                }
-            }
-
-            override fun onDestroyActionMode(mode: ActionMode) {
-                if (actionMode === mode) {
-                    actionMode = null
-                    selectionStart = -1
-                    selectionEnd = -1
-                    invalidate()
-                }
-            }
-        })
+        showCopyPopup(line)
     }
 
-    private fun selectAll() {
-        if (visualLines.isEmpty()) return
-        selectionStart = 0
-        selectionEnd = visualLines.size - 1
-        actionMode?.title = "已全选"
-        invalidate()
+    private fun showCopyPopup(line: Int) {
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val ink = resolveColor(context, com.google.android.material.R.attr.colorPrimary, 0xFF90CAF9.toInt())
+        val surface = resolveColor(context, com.google.android.material.R.attr.colorSurface, 0xFF2B2B2B.toInt())
+        val outline = resolveColor(context, com.google.android.material.R.attr.colorOutline, 0xFF6B6B6B.toInt())
+
+        fun button(text: String, action: () -> Unit): TextView = TextView(context).apply {
+            this.text = text
+            setTextColor(ink)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            isClickable = true
+            setOnClickListener { action() }
+        }
+
+        val copyLine = button("复制此行") {
+            copySelection()
+            dismissCopyPopup()
+        }
+        val copyAll = button("复制全部") {
+            selectionStart = 0
+            selectionEnd = visualLines.size - 1
+            invalidate()
+            copySelection()
+            dismissCopyPopup()
+        }
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+            background = GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = 12f * density
+                setStroke(dp(1), outline)
+            }
+            addView(copyLine)
+            addView(copyAll)
+        }
+        row.measure(
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        )
+        val popupWidth = row.measuredWidth
+        val popupHeight = row.measuredHeight
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        val metrics = resources.displayMetrics
+        val lineScreenTop = location[1] + paddingTop + line * lineHeight
+        var x = location[0] + paddingLeft
+        if (x + popupWidth > metrics.widthPixels) x = (metrics.widthPixels - popupWidth - dp(8)).coerceAtLeast(dp(8))
+        var y = lineScreenTop + lineHeight + dp(4)
+        if (y + popupHeight > metrics.heightPixels) y = lineScreenTop - popupHeight - dp(4)
+        y = y.coerceAtLeast(dp(8))
+        val window = PopupWindow(row, popupWidth, popupHeight, true).apply {
+            isOutsideTouchable = true
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            if (android.os.Build.VERSION.SDK_INT >= 21) elevation = dp(6).toFloat()
+            setOnDismissListener { clearSelection() }
+        }
+        copyPopup = window
+        window.showAtLocation(this, Gravity.NO_GRAVITY, x, y)
     }
 
     private fun copySelection() {
@@ -217,23 +243,24 @@ class ConsoleLogView @JvmOverloads constructor(
         Toast.makeText(context, "已复制", Toast.LENGTH_SHORT).show()
     }
 
-    private fun finishActionMode() {
-        actionMode?.finish()
-        actionMode = null
+    private fun dismissCopyPopup() {
+        copyPopup?.dismiss()
+        copyPopup = null
+    }
+
+    private fun clearSelection() {
         selectionStart = -1
         selectionEnd = -1
+        invalidate()
     }
 
     override fun onDetachedFromWindow() {
-        finishActionMode()
+        dismissCopyPopup()
         super.onDetachedFromWindow()
     }
 
     private companion object {
-        const val MENU_COPY = 1
-        const val MENU_SELECT_ALL = 2
-
-        fun resolveTextColor(context: Context, attr: Int, fallback: Int): Int {
+        fun resolveColor(context: Context, attr: Int, fallback: Int): Int {
             val value = TypedValue()
             if (!context.theme.resolveAttribute(attr, value, true)) return fallback
             return if (value.type >= TypedValue.TYPE_FIRST_COLOR_INT &&

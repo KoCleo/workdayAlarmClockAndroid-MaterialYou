@@ -1176,30 +1176,89 @@ class MainActivity : ScreenShapeActivity() {
             input.setOnClickListener {
                 val parsed = ScreenTimer.parseTime(input.text.toString())
                 val now = java.util.Calendar.getInstance()
-                val picker = TimePickerDialog(
-                    this,
-                    { _, hour, minute ->
-                        input.setText(ScreenTimer.formatTime(hour * 100 + minute))
-                        val on = ScreenTimer.parseTime(timerOnInput.text.toString())
-                        val off = ScreenTimer.parseTime(timerOffInput.text.toString())
-                        if (on != null && off != null && on == off) {
-                            timerOnInput.setText("")
-                            timerOffInput.setText("")
-                            Toast.makeText(
-                                this,
-                                "定时亮屏和定时熄屏时间相同，已清空",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    },
-                    parsed?.div(100) ?: now.get(java.util.Calendar.HOUR_OF_DAY),
-                    parsed?.rem(100) ?: now.get(java.util.Calendar.MINUTE),
-                    true
-                )
-                picker.setButton(DialogInterface.BUTTON_NEUTRAL, "清除") { _, _ ->
-                    input.setText("")
+                val timePicker = android.widget.TimePicker(this).apply {
+                    setIs24HourView(true)
+                    val h = parsed?.div(100) ?: now.get(java.util.Calendar.HOUR_OF_DAY)
+                    val m = parsed?.rem(100) ?: now.get(java.util.Calendar.MINUTE)
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        hour = h
+                        minute = m
+                    } else {
+                        @Suppress("DEPRECATION")
+                        currentHour = h
+                        @Suppress("DEPRECATION")
+                        currentMinute = m
+                    }
                 }
-                picker.show()
+                val density = resources.displayMetrics.density
+                fun dp(value: Int) = (value * density).toInt()
+                val primary = colorRole(com.google.android.material.R.attr.colorPrimary)
+                fun actionButton(text: String, action: () -> Unit) = TextView(this).apply {
+                    this.text = text
+                    applyDialogBodyTextSize()
+                    setTextColor(primary)
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener { action() }
+                }
+                lateinit var dialog: androidx.appcompat.app.AlertDialog
+                val clearButton = actionButton("清除") {
+                    input.setText("")
+                    dialog.dismiss()
+                }
+                val cancelButton = actionButton("取消") { dialog.dismiss() }
+                val okButton = actionButton("确定") {
+                    val h: Int
+                    val m: Int
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        h = timePicker.hour
+                        m = timePicker.minute
+                    } else {
+                        @Suppress("DEPRECATION")
+                        h = timePicker.currentHour
+                        @Suppress("DEPRECATION")
+                        m = timePicker.currentMinute
+                    }
+                    input.setText(ScreenTimer.formatTime(h * 100 + m))
+                    val on = ScreenTimer.parseTime(timerOnInput.text.toString())
+                    val off = ScreenTimer.parseTime(timerOffInput.text.toString())
+                    if (on != null && off != null && on == off) {
+                        timerOnInput.setText("")
+                        timerOffInput.setText("")
+                        Toast.makeText(this, "定时亮屏和定时熄屏时间相同，已清空", Toast.LENGTH_SHORT).show()
+                    }
+                    dialog.dismiss()
+                }
+                val buttonRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END or Gravity.CENTER_VERTICAL
+                    setPadding(dp(8), 0, dp(8), dp(4))
+                    addView(clearButton)
+                    addView(android.view.View(this@MainActivity), LinearLayout.LayoutParams(0, 1, 1f))
+                    addView(cancelButton)
+                    addView(okButton)
+                }
+                val body = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(timePicker, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT))
+                    addView(buttonRow, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT))
+                }
+                dialog = workdayDialog(this)
+                    .setTitle(if (input === timerOnInput) "定时亮屏" else "定时熄屏")
+                    .setView(body)
+                    .create()
+                dialog.show()
+                dialog.window?.let { window ->
+                    val screenWidth = resources.displayMetrics.widthPixels
+                    val width = minOf((screenWidth * 0.9f).toInt(), dp(420))
+                    window.setLayout(width.coerceAtLeast(1),
+                        android.view.WindowManager.LayoutParams.WRAP_CONTENT)
+                }
             }
         }
         bindTimePicker(timerOnInput)

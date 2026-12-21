@@ -12,8 +12,10 @@ android {
         minSdk 14
         multiDexEnabled true
         targetSdk 32
-        versionCode 188
-        versionName "61.01"
+        versionCode 189
+        versionName "61.02"
+        // 只保留应用实际使用的语言资源，去掉 AndroidX/Material 自带的其他语言包
+        resourceConfigurations += ["zh", "zh-rCN"]
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
