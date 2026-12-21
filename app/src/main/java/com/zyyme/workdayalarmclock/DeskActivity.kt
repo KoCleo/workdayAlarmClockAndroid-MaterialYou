@@ -93,7 +93,7 @@ class DeskActivity : ScreenShapeActivity() {
     private var wallpaperPlayer: MediaPlayer? = null
     private var wallpaperSurfaceReady = false
     private var videoWallpaperFile: File? = null
-    private lateinit var framebufferOverlay: ImageView
+    private var framebufferCast: FramebufferCastOverlay? = null
     private lateinit var overlayContainer: View
     private lateinit var transport: FrameLayout
     private lateinit var lyricsHost: FrameLayout
@@ -130,9 +130,6 @@ class DeskActivity : ScreenShapeActivity() {
     private var wallpaperToneGeneration = 0
     private var sampledVideoWallpaper: File? = null
     private var sampledVideoTone: Boolean? = null
-    private var framebufferBitmap: Bitmap? = null
-    private lateinit var framebufferVideoView: FramebufferVideoSurfaceView
-    private lateinit var framebufferVideoContainer: FrameLayout
     private var framebufferStreaming = false
     private val hideTransportRunnable = Runnable { setTopControlsVisible(false) }
     private val wallpaperQueue = ClockWallpaperQueue.forStyle(ClockStyle.DESK)
@@ -397,10 +394,6 @@ class DeskActivity : ScreenShapeActivity() {
                 releaseWallpaperPlayer()
             }
         })
-        framebufferOverlay = findViewById(R.id.desk_framebuffer)
-        framebufferVideoContainer = findViewById(R.id.desk_framebuffer_video)
-        framebufferVideoView = findViewById(R.id.desk_framebuffer_texture)
-        setupFramebufferVideoView()
         overlayContainer = findViewById(R.id.desk_overlay_container)
         transport = findViewById(R.id.desk_transport)
         lyricsHost = findViewById(R.id.desk_lyrics_host)
@@ -450,7 +443,6 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     private fun bindActions() {
-        framebufferOverlay.setOnClickListener { setTopControlsVisible(true) }
         findViewById<View>(R.id.desk_exit).setOnClickListener { returnToMain(toConsole = true) }
         findViewById<View>(R.id.desk_stop).setOnClickListener {
             MeService.me?.keyHandleAction(KeyEvent.KEYCODE_MEDIA_STOP)
@@ -1074,11 +1066,8 @@ class DeskActivity : ScreenShapeActivity() {
             if (!bitmap.isRecycled) bitmap.recycle()
             return null
         }
-        val previous = framebufferBitmap
-        framebufferBitmap = bitmap
-        framebufferOverlay.setImageBitmap(bitmap)
-        framebufferOverlay.visibility = View.VISIBLE
-        return previous
+        if (!framebufferStreaming) setFramebufferStreaming(true)
+        return ensureFramebufferCast().showFrame(bitmap)
     }
 
     internal fun setFramebufferStreaming(active: Boolean) {
@@ -1089,65 +1078,39 @@ class DeskActivity : ScreenShapeActivity() {
             applyTextStyle()
         }
         handler.removeCallbacks(hideTransportRunnable)
-        findViewById<View>(R.id.desk_readability_gradient)?.visibility = if (active) View.GONE else View.VISIBLE
         if (active) {
             releaseWallpaperPlayer()
             wallpaperVideoView.visibility = View.GONE
-            framebufferOverlay.visibility = View.VISIBLE
-            if (FramebufferVideoRenderer.isActive()) showFramebufferVideoView()
-            if (alarmMode) {
-                overlayContainer.visibility = View.VISIBLE
-            } else {
-                setTopControlsVisible(true)
-            }
+            screenShape.visibility = View.INVISIBLE
+            val cast = ensureFramebufferCast()
+            cast.attach()
+            if (FramebufferVideoRenderer.isActive()) cast.showVideo()
         } else {
-            hideFramebufferVideoView()
+            framebufferCast?.detach()?.let { FramebufferBitmapReaper.retire(it) }
+            framebufferCast = null
+            screenShape.visibility = View.VISIBLE
             setTopControlsVisible(showTopControls)
             startVideoWallpaper()
         }
     }
 
-    private fun setupFramebufferVideoView() {
-        framebufferVideoView.holder.addCallback(object : SurfaceHolder.Callback {
-            override fun surfaceCreated(holder: SurfaceHolder) {
-                FramebufferVideoRenderer.onSurfaceCreated(holder, framebufferVideoView)
-            }
-
-            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
-
-            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                FramebufferVideoRenderer.onSurfaceDestroyed(holder, framebufferVideoView)
-            }
-        })
-    }
+    private fun ensureFramebufferCast(): FramebufferCastOverlay =
+        framebufferCast ?: FramebufferCastOverlay(this, screenShape) {
+            MeService.me?.stopFramebufferStreaming()
+        }.also { framebufferCast = it }
 
     internal fun showFramebufferVideoView() {
-        if (isFinishing || !::framebufferVideoContainer.isInitialized) return
-        framebufferVideoContainer.visibility = View.VISIBLE
-        if (framebufferVideoView.parent == null) {
-            // 重新挂回容器，让 SurfaceView 重建 Surface 并在回调里挂上解码器。
-            framebufferVideoContainer.addView(
-                framebufferVideoView,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ).apply { gravity = Gravity.CENTER }
-            )
+        if (isFinishing) return
+        if (!framebufferStreaming) {
+            setFramebufferStreaming(true)
+        } else {
+            ensureFramebufferCast().attach()
         }
-        framebufferVideoView.post {
-            val holder = framebufferVideoView.holder
-            if (FramebufferVideoRenderer.isActive() && holder.surface.isValid) {
-                FramebufferVideoRenderer.onSurfaceCreated(holder, framebufferVideoView)
-            }
-        }
+        ensureFramebufferCast().showVideo()
     }
 
     internal fun hideFramebufferVideoView() {
-        if (!::framebufferVideoContainer.isInitialized) return
-        if (framebufferVideoView.parent === framebufferVideoContainer) {
-            framebufferVideoContainer.removeView(framebufferVideoView)
-        }
-        framebufferVideoContainer.visibility = View.GONE
+        framebufferCast?.hideVideo()
     }
 
     private fun setTopControlsVisible(visible: Boolean) {
@@ -1204,14 +1167,10 @@ class DeskActivity : ScreenShapeActivity() {
     }
 
     internal fun hideFramebufferFrame() {
-        setFramebufferStreaming(false)
-        if (::framebufferOverlay.isInitialized) {
-            framebufferOverlay.setImageDrawable(null)
-            framebufferOverlay.visibility = View.GONE
-        }
-        val previous = framebufferBitmap
-        framebufferBitmap = null
-        FramebufferBitmapReaper.retire(previous)
+        framebufferCast?.detach()?.let { FramebufferBitmapReaper.retire(it) }
+        framebufferCast = null
+        framebufferStreaming = false
+        screenShape.visibility = View.VISIBLE
     }
 
     private fun decodeSampledFileSafely(file: File, width: Int, height: Int): Bitmap? {

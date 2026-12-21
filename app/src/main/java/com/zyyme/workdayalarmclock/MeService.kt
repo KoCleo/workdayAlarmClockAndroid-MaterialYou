@@ -905,6 +905,11 @@ class MeService : Service() {
         return builder.build()
     }
 
+    /** 用户在投屏画面上点了退出键：断开当前投屏会话。 */
+    fun stopFramebufferStreaming() {
+        cameraHttpServer?.stopFramebufferSession()
+    }
+
     fun syncCameraServerSetting() {
         val cameraConfigured = MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER)
         val speakerConfigured = MeSettings.isEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER)

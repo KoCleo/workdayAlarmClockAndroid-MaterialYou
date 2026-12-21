@@ -182,6 +182,25 @@ internal class CameraHttpServer(
         log("摄像头HTTP服务已停止")
     }
 
+    /** 断开当前电脑投屏会话（/fb、/fb264、/fb265），并通知界面退出投屏。 */
+    fun stopFramebufferSession() {
+        var stopped = false
+        synchronized(framebufferSessionLock) {
+            val socket = activeFramebufferSocket
+            if (socket != null) {
+                activeFramebufferSocket = null
+                try {
+                    socket.close()
+                } catch (_: Exception) {
+                }
+                FramebufferVideoRenderer.stop()
+                framebufferStreamState(false)
+                stopped = true
+            }
+        }
+        if (stopped) log("已退出电脑投屏")
+    }
+
     private fun normalizePassword(value: String): String {
         return value.trim().trim('/')
     }

@@ -124,10 +124,8 @@ class ClockActivity : ScreenShapeActivity() {
     /** 当前是否真的有一张壁纸在显示（图片或视频），决定压暗遮罩要不要出来 */
     private var wallpaperLoaded = false
     private var wallpaperBitmap: Bitmap? = null
-    private var framebufferOverlay: ImageView? = null
-    private var framebufferBitmap: Bitmap? = null
-    private var framebufferVideoView: FramebufferVideoSurfaceView? = null
-    private var framebufferVideoContainer: FrameLayout? = null
+    private var framebufferCast: FramebufferCastOverlay? = null
+    private var framebufferStreaming = false
     private val wallpaperQueue = ClockWallpaperQueue.forStyle(ClockStyle.FOREST)
     private val hourlyWallpaperRunnable = object : Runnable {
         override fun run() {
@@ -315,6 +313,7 @@ class ClockActivity : ScreenShapeActivity() {
         (wallpaperView.drawable as? Animatable)?.start()
         runnable?.let { timeHandler.post(it) }
         startVideoWallpaper()
+        if (FramebufferFrameRenderer.isStreaming()) setFramebufferStreaming(true)
         FramebufferFrameRenderer.requestLatestFrame()
     }
 
@@ -840,69 +839,43 @@ class ClockActivity : ScreenShapeActivity() {
     }
 
     internal fun setFramebufferStreaming(active: Boolean) {
+        if (active == framebufferStreaming) {
+            if (active) ensureFramebufferCast().attach()
+            return
+        }
+        framebufferStreaming = active
         if (active) {
             releaseWallpaperPlayer()
             wallpaperVideoView.visibility = View.GONE
-            if (FramebufferVideoRenderer.isActive()) showFramebufferVideoView()
+            screenShape.visibility = View.INVISIBLE
+            val cast = ensureFramebufferCast()
+            cast.attach()
+            if (FramebufferVideoRenderer.isActive()) cast.showVideo()
         } else {
-            hideFramebufferVideoView()
+            framebufferCast?.detach()?.let { FramebufferBitmapReaper.retire(it) }
+            framebufferCast = null
+            screenShape.visibility = View.VISIBLE
             startVideoWallpaper()
         }
     }
 
+    private fun ensureFramebufferCast(): FramebufferCastOverlay =
+        framebufferCast ?: FramebufferCastOverlay(this, screenShape) {
+            MeService.me?.stopFramebufferStreaming()
+        }.also { framebufferCast = it }
+
     internal fun showFramebufferVideoView() {
         if (isFinishing) return
-        val content = findViewById<FrameLayout>(android.R.id.content)
-        // 黑色留边由外层容器负责，SurfaceView 只负责画面本身。
-        val container = framebufferVideoContainer ?: FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            content.addView(this)
-        }.also { framebufferVideoContainer = it }
-        val view = framebufferVideoView ?: FramebufferVideoSurfaceView(this).apply {
-            val self = this
-            contentDescription = "电脑屏幕串流"
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ).apply { gravity = android.view.Gravity.CENTER }
-            holder.addCallback(object : SurfaceHolder.Callback {
-                override fun surfaceCreated(holder: SurfaceHolder) {
-                    FramebufferVideoRenderer.onSurfaceCreated(holder, self)
-                }
-
-                override fun surfaceChanged(
-                    holder: SurfaceHolder,
-                    format: Int,
-                    width: Int,
-                    height: Int
-                ) = Unit
-
-                override fun surfaceDestroyed(holder: SurfaceHolder) {
-                    FramebufferVideoRenderer.onSurfaceDestroyed(holder, self)
-                }
-            })
-            container.addView(this)
+        if (!framebufferStreaming) {
+            setFramebufferStreaming(true)
+        } else {
+            ensureFramebufferCast().attach()
         }
-        framebufferVideoView = view
-        container.visibility = View.VISIBLE
-        view.visibility = View.VISIBLE
-        view.post {
-            val holder = view.holder
-            if (FramebufferVideoRenderer.isActive() && holder.surface.isValid) {
-                FramebufferVideoRenderer.onSurfaceCreated(holder, view)
-            }
-        }
+        ensureFramebufferCast().showVideo()
     }
 
     internal fun hideFramebufferVideoView() {
-        val container = framebufferVideoContainer
-        framebufferVideoContainer = null
-        framebufferVideoView = null
-        (container?.parent as? android.view.ViewGroup)?.removeView(container)
+        framebufferCast?.hideVideo()
     }
 
     internal fun showFramebufferFrame(bitmap: Bitmap): Bitmap? {
@@ -914,33 +887,15 @@ class ClockActivity : ScreenShapeActivity() {
             if (!bitmap.isRecycled) bitmap.recycle()
             return null
         }
-        val content = findViewById<FrameLayout>(android.R.id.content)
-        val overlay = framebufferOverlay ?: ImageView(this).apply {
-            contentDescription = "电脑屏幕串流"
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(Color.BLACK)
-            layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            )
-            content.addView(this)
-        }.also { framebufferOverlay = it }
-        val previous = framebufferBitmap
-        framebufferBitmap = bitmap
-        overlay.setImageBitmap(bitmap)
-        return previous
+        if (!framebufferStreaming) setFramebufferStreaming(true)
+        return ensureFramebufferCast().showFrame(bitmap)
     }
 
     internal fun hideFramebufferFrame() {
-        hideFramebufferVideoView()
-        framebufferOverlay?.let { overlay ->
-            (overlay.parent as? android.view.ViewGroup)?.removeView(overlay)
-            overlay.setImageDrawable(null)
-        }
-        framebufferOverlay = null
-        val previous = framebufferBitmap
-        framebufferBitmap = null
-        FramebufferBitmapReaper.retire(previous)
+        framebufferCast?.detach()?.let { FramebufferBitmapReaper.retire(it) }
+        framebufferCast = null
+        framebufferStreaming = false
+        screenShape.visibility = View.VISIBLE
     }
 
     private fun decodeSampledFileSafely(file: File, width: Int, height: Int): Bitmap? {
