@@ -639,6 +639,8 @@ class MeService : Service() {
         autoBackClockRunnable = Runnable {
             autoBackClockRunnable = null
             if (MainActivity.me?.hasOpenConsoleMenu == true ||
+                ClockActivity.me?.isActivityStarted == true ||
+                DeskActivity.me?.isActivityStarted == true ||
                 !MeSettings.isEnabled(this, MeSettings.KEY_AUTO_BACK_CLOCK)) {
                 return@Runnable
             }
@@ -659,7 +661,7 @@ class MeService : Service() {
             startActivity(intent)
             print2LogView("自动回到时钟")
         }
-        autoBackClockHandler.postDelayed(autoBackClockRunnable!!, 10000)
+        autoBackClockHandler.postDelayed(autoBackClockRunnable!!, 20000)
     }
 
     private fun cancelAutoBackToClock() {

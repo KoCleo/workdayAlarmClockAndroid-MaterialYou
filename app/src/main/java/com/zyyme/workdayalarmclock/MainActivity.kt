@@ -100,6 +100,7 @@ class MainActivity : ScreenShapeActivity() {
         private const val REQUEST_WOMIC_MIC_PERMISSION = 106
         private const val LOG_REFRESH_DELAY_MILLIS = 250L
         private const val DPAD_CENTER_LONG_PRESS_DELAY_MS = 900L
+        private const val CONSOLE_IDLE_RETURN_MILLIS = 20_000L
     }
 
     var mediaSessionCompat: MediaSessionCompat? = null
@@ -108,6 +109,16 @@ class MainActivity : ScreenShapeActivity() {
     @Volatile var isActivityStarted = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val idleReturnHandler = Handler(Looper.getMainLooper())
+    private val idleReturnRunnable = Runnable {
+        if (!isActivityVisible || isFinishing) return@Runnable
+        if (!MeSettings.isEnabled(this, MeSettings.KEY_AUTO_BACK_CLOCK)) return@Runnable
+        // 控制台 20 秒无操作：回到表盘（和服务的自动回到时钟走同一个入口）
+        val intent = MeSettings.createClockIntent(this)
+        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        intent.putExtra("clockMode", true)
+        startActivity(intent)
+    }
     private val logRefreshPending = AtomicBoolean(false)
     private lateinit var logView: TextView
     private lateinit var logScrollView: ScrollView
@@ -190,7 +201,7 @@ class MainActivity : ScreenShapeActivity() {
         SettingMenuItem(MeSettings.KEY_NO_SCREEN, "无屏设备模式",
             "开启后单击电源键为唤醒小智或1键，小智唤醒会播放提示音。"),
         SettingMenuItem(MeSettings.KEY_CLOCK, "时钟模式","启动后自动进入时钟界面"),
-        SettingMenuItem(MeSettings.KEY_AUTO_BACK_CLOCK, "自动回到时钟", "10秒无播放后进入时钟模式。"),
+        SettingMenuItem(MeSettings.KEY_AUTO_BACK_CLOCK, "自动回到时钟", "20秒无操作后自动进入时钟模式。"),
         SettingMenuItem(MeSettings.KEY_LANDSCAPE, "锁定横屏"),
         SettingMenuItem(MeSettings.KEY_VERTICAL, "强制竖屏布局"),
         SettingMenuItem(MeSettings.KEY_AP, "开机自启热点(辅助功能)"),
@@ -212,6 +223,25 @@ class MainActivity : ScreenShapeActivity() {
         // 授权「安装未知应用」后回到前台继续安装
         MeUpdater.resumePendingInstall(this)
         consoleMenu?.updateEntries(settingsMenuEntries())
+        resetIdleReturn()
+    }
+
+    /** 控制台无操作计时：任何触摸/按键都重新计时。 */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        resetIdleReturn()
+    }
+
+    /** 弹窗/对话框持有焦点时暂停计时，回到控制台窗口后再重新计 20 秒。 */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) resetIdleReturn() else idleReturnHandler.removeCallbacks(idleReturnRunnable)
+    }
+
+    private fun resetIdleReturn() {
+        idleReturnHandler.removeCallbacks(idleReturnRunnable)
+        if (!isActivityVisible || isFinishing) return
+        idleReturnHandler.postDelayed(idleReturnRunnable, CONSOLE_IDLE_RETURN_MILLIS)
     }
 
     override fun onStart() {
@@ -222,6 +252,7 @@ class MainActivity : ScreenShapeActivity() {
     override fun onPause() {
         super.onPause()
         isActivityVisible = false
+        idleReturnHandler.removeCallbacks(idleReturnRunnable)
         mainHandler.removeCallbacks(refreshLogView)
         logRefreshPending.set(false)
     }
