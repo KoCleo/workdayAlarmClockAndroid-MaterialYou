@@ -120,7 +120,7 @@ class MainActivity : ScreenShapeActivity() {
         startActivity(intent)
     }
     private val logRefreshPending = AtomicBoolean(false)
-    private lateinit var logView: TextView
+    private lateinit var logView: ConsoleLogView
     private lateinit var logScrollView: ScrollView
     private lateinit var playButton: ImageView
     private var openAmbientDialogAfterPermission = false
@@ -149,24 +149,6 @@ class MainActivity : ScreenShapeActivity() {
     private var pendingCenterClickRunnable: Runnable? = null
 
     private var displayedLogStart = 0L
-    private var pendingLogPosition: LogPosition? = null
-
-    private data class LogPosition(val offset: Long, val lineTopOffset: Int, val followBottom: Boolean)
-
-    private fun restoreLogScroll() {
-        val position = pendingLogPosition ?: return
-        pendingLogPosition = null
-        val layout = logView.layout ?: return
-        val target = if (position.followBottom) {
-            logView.bottom + logScrollView.paddingBottom - logScrollView.height
-        } else {
-            val index = (position.offset - displayedLogStart).coerceIn(0L, logView.length().toLong()).toInt()
-            logView.top + logView.totalPaddingTop + layout.getLineTop(layout.getLineForOffset(index)) +
-                position.lineTopOffset
-        }
-        // fullScroll() also transfers keyboard focus to the log.
-        logScrollView.scrollTo(0, target.coerceAtLeast(0))
-    }
 
     private val refreshLogView = Runnable {
         // 控制台更新节流
@@ -176,18 +158,17 @@ class MainActivity : ScreenShapeActivity() {
         val (latestLog, logStart) = synchronized(MeService.logBuilder) {
             MeService.logBuilder.toString() to MeService.logStartOffset
         }
-        if (displayedLogStart != logStart || logView.text.toString() != latestLog) {
+        if (displayedLogStart != logStart || logView.logText != latestLog) {
             refreshConsoleAddress()
-            if (pendingLogPosition == null) {
-                val layout = logView.layout
-                val y = logScrollView.scrollY - logView.top - logView.totalPaddingTop
-                val line = layout?.getLineForVertical(y) ?: 0
-                pendingLogPosition = LogPosition(displayedLogStart + (layout?.getLineStart(line) ?: 0),
-                    y - (layout?.getLineTop(line) ?: 0), !logScrollView.canScrollVertically(1))
-                logView.doOnPreDraw { restoreLogScroll() }
-            }
+            val followBottom = !logScrollView.canScrollVertically(1)
             displayedLogStart = logStart
-            logView.text = latestLog
+            logView.setLogText(latestLog)
+            if (followBottom) {
+                logScrollView.post {
+                    logScrollView.scrollTo(0,
+                        (logView.height - logScrollView.height + logScrollView.paddingBottom).coerceAtLeast(0))
+                }
+            }
         }
     }
 
