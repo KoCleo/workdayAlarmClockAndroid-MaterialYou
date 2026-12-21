@@ -73,6 +73,10 @@ class ConsoleLogView @JvmOverloads constructor(
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                // 已弹出复制菜单/有选区时，再次触摸（短按或开始滑动）先取消选中与菜单
+                if (actionMode != null || selectionStart != selectionEnd) {
+                    cancelCopySelection()
+                }
                 downX = event.x
                 downY = event.y
                 removeCallbacks(longPressRunnable)
@@ -219,9 +223,21 @@ class ConsoleLogView @JvmOverloads constructor(
     private fun handleCopyModeDestroyed(mode: ActionMode) {
         if (actionMode !== mode) return
         actionMode = null
+        collapseSelection()
+    }
+
+    /** 取消复制菜单并清除选区（短按日志或点击控制台其他区域时调用）。 */
+    fun cancelCopySelection() {
+        val mode = actionMode
+        actionMode = null
+        mode?.finish()
+        collapseSelection()
+    }
+
+    private fun collapseSelection() {
         val text = text ?: return
-        val end = selectionEnd.coerceIn(0, text.length)
         if (selectionStart != selectionEnd) {
+            val end = selectionEnd.coerceIn(0, text.length)
             setSelection(end)
             invalidate()
         }

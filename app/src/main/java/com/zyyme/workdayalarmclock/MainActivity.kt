@@ -24,6 +24,7 @@ import android.support.v4.media.session.MediaSessionCompat
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.core.view.ViewCompat
@@ -211,6 +212,20 @@ class MainActivity : ScreenShapeActivity() {
     override fun onUserInteraction() {
         super.onUserInteraction()
         resetIdleReturn()
+    }
+
+    /** 日志区以外的任意短按都要取消日志复制菜单与选区。 */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::logView.isInitialized) {
+            val location = IntArray(2)
+            logView.getLocationOnScreen(location)
+            val insideLog = ev.rawX >= location[0] && ev.rawX < location[0] + logView.width &&
+                    ev.rawY >= location[1] && ev.rawY < location[1] + logView.height
+            if (!insideLog) {
+                logView.cancelCopySelection()
+            }
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     /** 弹窗/对话框持有焦点时暂停计时，回到控制台窗口后再重新计 20 秒。 */
