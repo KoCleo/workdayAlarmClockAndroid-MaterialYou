@@ -1101,7 +1101,7 @@ class MainActivity : ScreenShapeActivity() {
         addBrightnessField("档位4系统亮度 (0-255)", level4)
         val closeScreenSwitch = MaterialSwitch(this).apply {
             applyDialogBodyTextSize()
-            text = "档位0关闭屏幕（关闭时设置亮度0）"
+            text = "档位0关闭屏幕（禁用时设置亮度0）"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN)
             setOnCheckedChangeListener { button, checked ->
                 if (checked && !hasDeviceAdminPermission()) {
@@ -1113,7 +1113,7 @@ class MainActivity : ScreenShapeActivity() {
         container.addView(closeScreenSwitch)
         val closeScreenLevel1Switch = MaterialSwitch(this).apply {
             applyDialogBodyTextSize()
-            text = "档位1关闭屏幕（关闭时设置上面的亮度）"
+            text = "档位1关闭屏幕（禁用时设置上面的亮度）"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_CLOSE_SCREEN_LEVEL_1)
             setOnCheckedChangeListener { button, checked ->
                 if (checked && !hasDeviceAdminPermission()) {
