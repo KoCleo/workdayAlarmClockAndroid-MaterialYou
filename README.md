@@ -81,6 +81,10 @@ macOS直接用上位机 [loopbackPost-mac](https://github.com/zanjie1999/loopbac
 ffmpeg -f dshow -i audio="立体声混音 (Realtek High Definition Audio)" -acodec pcm_s16le -ar 44100 -ac 2 -f s16le - | curl.exe -T - "http://192.168.1.147:8880/aplay?rate=44100&channels=2"
 ```
 
+### 作为电脑麦克风（WoMic麦克风）
+兼容WoMic的电脑端，但可以提供更好的音质，并且能与小智AI语音唤醒共用麦克风  
+在菜单中中勾选“WoMic麦克风”即可开启，然后直接用电脑端端Wo Mic Client连接即可，连接后会有“嘟”的提示音  
+
 ### 作为电脑显示器
 关于这个功能，如果你只是想串流当个副屏什么的，我推荐你去用群共享里的 咩Moonlight ，因为它我做了专门的优化，MTK延迟比官方低，支持到Android4，并且有自动连接和触摸输入等奇奇怪怪的功能  
 
@@ -216,6 +220,7 @@ http://设备IP:8880/abc/brightness
 ```
 接口返回纯文本数字 `0`～`4`，例如 `3`。
 
+你还可以设置 定时亮屏 和 定时熄屏 来实现屏幕的定时开关，记得需要授予设备管理员权限才能熄屏  
 
 ### 屏幕形状
 设置页顶部的「显示模式」可手动切换方屏、圆屏、平切，选择仅对本应用生效。未手动选择时默认方屏，不读取系统启动器的显示模式。前台页面切换形状后立即重排，无需重启。301A 平切轮廓的校准比例集中定义在 `ScreenOutline.FLAT_CENTER_Y_RATIO`，其他平切设备需以实机截图重新校准。
@@ -346,7 +351,9 @@ run
 ```
 adb shell settings put global wifi_suspend_optimizations_enabled 0
 ```
-请安装app-x86的apk  
+修复麦克风请看 https://zyyme.com/fix-dingdong-play-mic.html  
+
+请安装app-x86的apk，第一次安装如果没有adb，可以u盘启动Linux，放到系统分区的/system/app中  
 关闭了一些硬件加速避免频繁更新布局导致Intel的GPU驱动崩溃  
 勿扰模式的按键：  
 短按播放/暂停  

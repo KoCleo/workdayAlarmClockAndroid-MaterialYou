@@ -91,11 +91,13 @@ class MainActivity : ScreenShapeActivity() {
         private const val MENU_PREVIOUS_TRACK = 21
         private const val MENU_NEXT_TRACK = 22
         private const val OPEN_HELP = 24
+        private const val TOGGLE_WOMIC_MIC = 25
         private const val MENU_SETTING_START = 100
         private const val REQUEST_MEDIA_SERVER_PERMISSIONS = 102
         private const val REQUEST_AMBIENT_CAMERA_PERMISSION = 103
         private const val REQUEST_XIAOZHI_PERMISSIONS = 104
         private const val REQUEST_XIAOZHI_CAMERA_PERMISSION = 105
+        private const val REQUEST_WOMIC_MIC_PERMISSION = 106
         private const val LOG_REFRESH_DELAY_MILLIS = 250L
         private const val DPAD_CENTER_LONG_PRESS_DELAY_MS = 900L
     }
@@ -113,6 +115,8 @@ class MainActivity : ScreenShapeActivity() {
     private var openAmbientDialogAfterPermission = false
     /** 等麦克风权限的开关，授权回来后自动置为开 */
     private var pendingXiaozhiEnableSwitch: MaterialSwitch? = null
+    /** 等麦克风权限的 WoMic麦克风 开关 */
+    private var pendingWomicMicEnable = false
     /** 等摄像头权限的「允许拍照」开关，授权回来后自动置为开 */
     private var pendingXiaozhiPhotoSwitch: MaterialSwitch? = null
     private var dpadPassthrough = false
@@ -658,6 +662,9 @@ class MainActivity : ScreenShapeActivity() {
             MaterialMenuEntry(TOGGLE_COMPUTER_SPEAKER, network, "作为电脑音箱",
                 detail = "开启后允许使用 loopback（GitHub）连接设备播放电脑声音。",
                 checked = MeSettings.isEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER)),
+            MaterialMenuEntry(TOGGLE_WOMIC_MIC, network, "WoMic麦克风",
+                detail = "开启后允许电脑通过 WO Mic 协议使用设备麦克风。",
+                checked = MeSettings.isWomicMicEnabled(this)),
             MaterialMenuEntry(TOGGLE_CAMERA_SERVER, network, "IP 摄像头", checked = cameraEnabled),
             MaterialMenuEntry(EDIT_CAMERA_PASSWORD, network, "IP 摄像头密码", enabled = cameraEnabled),
             MaterialMenuEntry(CONFIG_CAMERA_AUTO_BRIGHTNESS, network, "自动亮度",
@@ -702,6 +709,19 @@ class MainActivity : ScreenShapeActivity() {
             OPEN_NOTIFICATION_FORWARD_URL -> showNotificationForwardSettingsDialog()
             OPEN_TODO_URL -> showTodoUrlDialog()
             TOGGLE_CAMERA_SERVER -> toggleCameraServer(MeSettings.isEnabled(this, MeSettings.KEY_CAMERA_SERVER))
+            TOGGLE_WOMIC_MIC -> {
+                val enable = !MeSettings.isWomicMicEnabled(this)
+                if (enable && !hasRecordAudioPermission()) {
+                    pendingWomicMicEnable = true
+                    ActivityCompat.requestPermissions(
+                        this,
+                        arrayOf(Manifest.permission.RECORD_AUDIO),
+                        REQUEST_WOMIC_MIC_PERMISSION
+                    )
+                } else {
+                    applyWomicMicEnabled(enable)
+                }
+            }
             TOGGLE_COMPUTER_SPEAKER -> {
                 val enabled = !MeSettings.isEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER)
                 MeSettings.setEnabled(this, MeSettings.KEY_COMPUTER_SPEAKER, enabled)
@@ -882,6 +902,13 @@ class MainActivity : ScreenShapeActivity() {
         if (!enabled) XiaozhiAssistant.stop("设置里关闭")
         MeService.me?.syncXiaozhiSetting()
         XiaozhiAssistant.reloadConfig()
+    }
+
+    /** WoMic麦克风开关：落盘并让服务同步启停 WO Mic 兼容服务 */
+    private fun applyWomicMicEnabled(enabled: Boolean) {
+        MeSettings.setWomicMicEnabled(this, enabled)
+        MeService.me?.syncWomicMicSetting()
+        consoleMenu?.updateEntries(settingsMenuEntries())
     }
 
     private fun hasRecordAudioPermission(): Boolean =
@@ -1346,6 +1373,20 @@ class MainActivity : ScreenShapeActivity() {
             }
             if (!granted) {
                 Toast.makeText(this, "麦克风权限未授权，小智无法使用", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        if (requestCode == REQUEST_WOMIC_MIC_PERMISSION) {
+            val granted = hasRecordAudioPermission()
+            val pending = pendingWomicMicEnable
+            pendingWomicMicEnable = false
+            if (pending) {
+                if (granted) {
+                    applyWomicMicEnabled(true)
+                } else {
+                    consoleMenu?.updateEntries(settingsMenuEntries())
+                    Toast.makeText(this, "麦克风权限未授权，WoMic麦克风无法使用", Toast.LENGTH_LONG).show()
+                }
             }
             return
         }
