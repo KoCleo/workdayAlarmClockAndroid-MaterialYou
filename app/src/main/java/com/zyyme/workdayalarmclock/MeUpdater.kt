@@ -85,12 +85,15 @@ object MeUpdater {
         private set
 
     // 等用户授权「安装未知应用」的安装包，授权返回后自动继续装
-    @Volatile
-    private var pendingApk: File? = null
+    private data class PendingInstall(val apk: File, val plugin: Boolean, val automatic: Boolean)
+    @Volatile private var pendingInstall: PendingInstall? = null
+    @Volatile private var waitingForAccessibility = false
 
-    // pendingApk 是插件包还是主包：插件装完不需要重启自己
-    @Volatile
-    private var pendingIsPlugin = false
+    fun onAccessibilityReady(context: Context) {
+        if (waitingForAccessibility && MeAccessibilityService.isRunning && canInstallPackages(context) && pendingInstall == null) {
+            autoSilentUpdate(context, checkNow = true)
+        }
+    }
 
     private var lastAutoCheckAt = -AUTO_CHECK_INTERVAL_MS
 
@@ -345,7 +348,7 @@ object MeUpdater {
                     ?.map { it.toByteArray().toList() }?.toSet().orEmpty()
                 val next = archive?.signingInfo?.apkContentsSigners
                     ?.map { it.toByteArray().toList() }?.toSet().orEmpty()
-                val ok = current.isNotEmpty() && current == next && archive != null &&
+                val ok = current.isNotEmpty() && current == next && archive != null && archive.packageName == context.packageName &&
                     archive.longVersionCode > installed.longVersionCode
                 if (!ok) log("更新包校验失败：已装 v${installed.longVersionCode} 签名${current.size}，" +
                     "安装包 v${archive?.longVersionCode} 签名${next.size}，大小${apk.length()}")
@@ -356,7 +359,7 @@ object MeUpdater {
                 val archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
                 val current = installed.signatures?.map { it.toByteArray().toList() }?.toSet().orEmpty()
                 val next = archive?.signatures?.map { it.toByteArray().toList() }?.toSet().orEmpty()
-                val ok = current.isNotEmpty() && current == next && archive != null &&
+                val ok = current.isNotEmpty() && current == next && archive != null && archive.packageName == context.packageName &&
                     archive.versionCode > installed.versionCode
                 if (!ok) log("更新包校验失败：已装 v${installed.versionCode} 签名${current.size}，" +
                     "安装包 v${archive?.versionCode} 签名${next.size}，大小${apk.length()}")
@@ -387,14 +390,14 @@ object MeUpdater {
         } else if (accessibility) {
             if (MeSettings.isEnabled(context, MeSettings.KEY_AUTO_UPDATE)) {
                 if (isSignedUpdate(context, apk)) {
-                    install(context, apk, autoInstall = true)
+                    install(context, apk, autoInstall = true, automatic = true)
                 } else {
                     log("更新包签名或版本校验未通过，跳过自动安装")
                 }
             }
         } else {
             // 手动「立即更新／检查更新」：只要有可用的无障碍服务，就让系统安装器弹出后自动点安装。
-            install(context, apk, autoInstall = MeAccessibilityService.isEnabled(context))
+            install(context, apk, autoInstall = MeAccessibilityService.isEnabled(context) && isSignedUpdate(context, apk))
         }
     }
 
@@ -408,6 +411,7 @@ object MeUpdater {
         val appContext = context.applicationContext
         Thread {
             try {
+                waitingForAccessibility = false
                 val info = resolveReleaseInfo(versionName(appContext)) ?: return@Thread
                 if (!MeSettings.isEnabled(appContext, MeSettings.KEY_AUTO_UPDATE)) return@Thread
                 when {
@@ -416,7 +420,10 @@ object MeUpdater {
                         log("Root 未授权，改用无障碍确认安装")
                         installUpdate(appContext, info, silent = false, accessibility = true)
                     }
-                    else -> log("发现新版本，请在菜单选择「立即更新」")
+                    else -> {
+                        waitingForAccessibility = true
+                        log("发现新版本，请在菜单选择「立即更新」")
+                    }
                 }
             } catch (e: Exception) {
                 log("自动更新检查失败：${e.message}")
@@ -588,18 +595,16 @@ object MeUpdater {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun install(context: Context, apk: File, forPlugin: Boolean = false, autoInstall: Boolean = false) {
+    private fun install(context: Context, apk: File, forPlugin: Boolean = false, autoInstall: Boolean = false, automatic: Boolean = false) {
         clearAutoInstall(context)
         if (!canInstallPackages(context)) {
             // 记下来，用户授权完回到前台自动继续装
-            pendingApk = apk
-            pendingIsPlugin = forPlugin
+            pendingInstall = PendingInstall(apk, forPlugin, automatic)
             log("请允许「安装未知应用」权限，授权返回后自动继续安装")
             openInstallPermissionSettings(context)
             return
         }
-        pendingApk = null
-        pendingIsPlugin = false
+        pendingInstall = null
         try {
             val uri: Uri = if (Build.VERSION.SDK_INT >= 24) {
                 FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apk)
@@ -631,15 +636,21 @@ object MeUpdater {
      * 回到前台时调用，用户刚授权「安装未知应用」的话继续装
      */
     fun resumePendingInstall(context: Context) {
-        val apk = pendingApk ?: return
+        val (apk, plugin, automatic) = pendingInstall ?: return onAccessibilityReady(context)
         if (!apk.exists()) {
-            pendingApk = null
+            pendingInstall = null
             log("安装包不存在了 ${apk.absolutePath}")
             return
         }
         if (!canInstallPackages(context)) return
-        val autoInstall = !pendingIsPlugin && MeAccessibilityService.isEnabled(context)
-        install(context, apk, pendingIsPlugin, autoInstall)
+        pendingInstall = null
+        val app = context.applicationContext
+        // The download may have changed while Settings was in front. Recheck off the UI thread.
+        Thread {
+            val autoInstall = !plugin && MeAccessibilityService.isEnabled(app) && isSignedUpdate(app, apk)
+            if (automatic && (!autoInstall || !MeSettings.isEnabled(app, MeSettings.KEY_AUTO_UPDATE))) return@Thread
+            install(app, apk, plugin, autoInstall, automatic)
+        }.start()
     }
 
     fun canInstallPackages(context: Context): Boolean {

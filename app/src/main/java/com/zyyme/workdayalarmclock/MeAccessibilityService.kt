@@ -293,9 +293,10 @@ class MeAccessibilityService : AccessibilityService() {
         val nodes = rootNode.findAccessibilityNodeInfosByText(text)
         for (node in nodes) {
             // 只认文本完全相同的节点，避免点到「安装包信息」「安装完成」之类的描述
-            if (node.text?.toString()?.trim() != text) continue
+            if (!node.isVisibleToUser || !node.text?.toString()?.trim().equals(text, ignoreCase = true)) continue
             // 有些安装器的文字节点本身不可点，可点击的是外层按钮容器
             val target = clickableTarget(node) ?: continue
+            if (!target.isEnabled) continue
             val now = System.currentTimeMillis()
             if (lastClickText == text && now - lastClickTime < CLICK_INTERVAL_MS) return false
             if (target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -663,6 +664,7 @@ class MeAccessibilityService : AccessibilityService() {
         Handler(Looper.getMainLooper()).postDelayed({ handleInstaller() }, 1200L)
         // 辅助功能会用来自动安装更新，没给「安装未知应用」的话引导去授权
         requestInstallPermissionIfNeeded()
+        MeUpdater.onAccessibilityReady(this)
     }
 
     /**

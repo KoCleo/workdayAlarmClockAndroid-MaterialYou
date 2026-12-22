@@ -122,7 +122,10 @@ class FaceClockActivity : ScreenShapeActivity() {
         super.onResume()
         resumed = true
         MeService.me?.restoreForeground()
-        if (!alarm) MeService.me?.requestNextWakeRefresh()
+        if (!alarm) {
+            MeService.me?.requestNextWakeRefresh()
+            MeUpdater.resumePendingInstall(this)
+        }
         com.zyyme.workdayalarmclock.camera.AmbientBrightnessController.applyLatestTo(window)
         applyOptions()
         lyricsEnabled = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
@@ -275,10 +278,7 @@ class FaceClockActivity : ScreenShapeActivity() {
             if (!HomeLauncherActivity.revealPreviousTask(this, previous) &&
                 !HomeLauncherActivity.returnToPreviousApp(this, previous)) moveTaskToBack(true)
         } else {
-            startActivity(Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            })
-            finish()
+            MainActivity.returnToConsole(this)
         }
     }
 }

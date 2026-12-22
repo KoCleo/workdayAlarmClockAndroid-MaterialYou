@@ -335,7 +335,10 @@ class ClockActivity : ScreenShapeActivity() {
         // NEXTWAKE 闹钟可能被系统清掉，每次恢复都补一次唤醒检查，Go 会去重并重新下发。
         // 闹钟响铃拉起这个界面时不能再补（keepOn 只有 ALARM 才会带），否则可能重复触发响铃
         val alarmLaunch = intent.getBooleanExtra("keepOn", false)
-        if (!alarmLaunch) MeService.me?.requestNextWakeRefresh()
+        if (!alarmLaunch) {
+            MeService.me?.requestNextWakeRefresh()
+            MeUpdater.resumePendingInstall(this)
+        }
         showLyrics = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         MeService.me?.syncLyricsSetting()
         setFullscreen()
@@ -381,10 +384,7 @@ class ClockActivity : ScreenShapeActivity() {
                 !HomeLauncherActivity.returnToPreviousApp(this, returnPackage)) moveTaskToBack(true)
             return
         }
-        val intent: Intent = Intent(this, MainActivity::class.java)
-        // 清除任务栈并创建新任务
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        startActivity(intent)
+        MainActivity.returnToConsole(this)
     }
 
     private fun setFullScreenClock() {

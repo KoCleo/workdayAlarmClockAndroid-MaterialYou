@@ -101,6 +101,16 @@ class MainActivity : ScreenShapeActivity() {
         private const val REQUEST_WOMIC_MIC_PERMISSION = 106
         private const val LOG_REFRESH_DELAY_MILLIS = 250L
         private const val DPAD_CENTER_LONG_PRESS_DELAY_MS = 900L
+        fun returnToConsole(clock: android.app.Activity) {
+            // Reuse the console underneath the clock. Boot and launcher shortcuts may start a clock alone.
+            clock.startActivity(Intent(clock, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_RETURN_TO_CONSOLE, true)
+            })
+            clock.finish()
+        }
+
+        private const val EXTRA_RETURN_TO_CONSOLE = "returnToConsole"
         private const val CONSOLE_IDLE_RETURN_MILLIS = 20_000L
     }
 
@@ -116,7 +126,7 @@ class MainActivity : ScreenShapeActivity() {
         if (!MeSettings.isEnabled(this, MeSettings.KEY_AUTO_BACK_CLOCK)) return@Runnable
         // 控制台 20 秒无操作：回到表盘（和服务的自动返回时钟走同一个入口）
         val intent = MeSettings.createClockIntent(this)
-        intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        intent.flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
         intent.putExtra("clockMode", true)
         startActivity(intent)
     }
@@ -188,6 +198,14 @@ class MainActivity : ScreenShapeActivity() {
         SettingMenuItem(MeSettings.KEY_VERTICAL, "强制竖屏布局"),
         SettingMenuItem(MeSettings.KEY_AP, "开机自启热点(辅助功能)"),
     )
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        if (intent?.getBooleanExtra(EXTRA_RETURN_TO_CONSOLE, false) == true) {
+            clockStyleDialog?.dismiss()
+            closeSettingsMenu(animate = false)
+        }
+    }
 
     override fun onResume() {
         super.onResume()
@@ -290,7 +308,7 @@ class MainActivity : ScreenShapeActivity() {
         // 启动服务 如果Activity不是重载的话
         if (amUrl == null && MeService.me == null) {
             startService(Intent(this, MeService::class.java))
-            if (useClockMode) {
+            if (useClockMode && !intent.getBooleanExtra(EXTRA_RETURN_TO_CONSOLE, false)) {
                 // 初次启动，切换到时钟模式 有clock文件的也切换      亮色主题（闹钟屏幕出线白色没那么明显）
                 MeSettings.applyClockTheme(this)
                 val intent = MeSettings.createClockIntent(this)
@@ -550,9 +568,33 @@ class MainActivity : ScreenShapeActivity() {
         screenShape.geometry.width - toolbar.paddingLeft - toolbar.paddingRight -
             toolbar.contentInsetStart - toolbar.contentInsetEnd - toolbar.titleMarginStart - toolbar.titleMarginEnd
 
+    private var consoleAddress = "—"
+    private var addressRefreshPending = false
+    private var lastAddressCheck = -5000L
+
     private fun refreshConsoleAddress(refitCurvedHeader: Boolean = true) {
+        val service = MeService.me
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (service != null && isActivityVisible && !addressRefreshPending && now - lastAddressCheck >= 5000L) {
+            addressRefreshPending = true
+            lastAddressCheck = now
+            Thread {
+                val address = runCatching { service.getIp() }.getOrNull()
+                mainHandler.post {
+                    addressRefreshPending = false
+                    if (!address.isNullOrBlank() && address != consoleAddress && !isFinishing) {
+                        consoleAddress = address
+                        if (isActivityVisible) renderConsoleAddress(true)
+                    }
+                }
+            }.start()
+        }
+        renderConsoleAddress(refitCurvedHeader)
+    }
+
+    private fun renderConsoleAddress(refitCurvedHeader: Boolean) {
         val toolbar = findViewById<Toolbar>(R.id.toolbar) ?: return
-        val address = MeService.me?.getIp()?.takeIf { it.isNotBlank() } ?: "—"
+        val address = consoleAddress
         val shape = screenShape.geometry
         val headerWidth = consoleToolbarTextAndActionsWidth(toolbar)
         val titleWidth = consoleTitleWidth()

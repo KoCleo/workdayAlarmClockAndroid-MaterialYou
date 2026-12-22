@@ -513,8 +513,7 @@ class MeService : Service() {
         }
 
         val mainIntent = MeSettings.createClockIntent(applicationContext)
-        // 清除任务栈并创建新任务
-        mainIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        mainIntent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         notificationContentIntent = PendingIntent.getActivity(
             applicationContext,
             0,
@@ -658,7 +657,7 @@ class MeService : Service() {
                 }
             }
             val intent = MeSettings.createClockIntent(this)
-            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+            intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             intent.putExtra("clockMode", true)
             startActivity(intent)
             print2LogView("自动返回时钟")
@@ -2002,7 +2001,7 @@ class MeService : Service() {
                         MeSettings.applyClockTheme(this)
                         val intent = MeSettings.createClockIntent(this)
                         intent.flags =
-                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                         intent.putExtra("clockMode", true)
                         intent.putExtra("keepOn", true)
                         intent.putExtra(DeskActivity.EXTRA_ALARM_MODE, true)

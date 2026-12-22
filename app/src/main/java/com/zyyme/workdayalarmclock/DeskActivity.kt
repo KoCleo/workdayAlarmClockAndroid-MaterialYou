@@ -327,7 +327,10 @@ class DeskActivity : ScreenShapeActivity() {
         // NEXTWAKE 闹钟可能被系统清掉，每次恢复都补一次唤醒检查，Go 会去重并重新下发。
         // 闹钟响铃拉起这个界面时不能再补，否则可能重复触发响铃
         val alarmLaunch = alarmMode || intent.getBooleanExtra(EXTRA_ALARM_MODE, false)
-        if (!alarmLaunch) MeService.me?.requestNextWakeRefresh()
+        if (!alarmLaunch) {
+            MeService.me?.requestNextWakeRefresh()
+            MeUpdater.resumePendingInstall(this)
+        }
         lyricsEnabled = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         todoView.text = MeService.me?.todoText.orEmpty()
         configureClockFormat()
@@ -553,10 +556,7 @@ class DeskActivity : ScreenShapeActivity() {
                 !HomeLauncherActivity.returnToPreviousApp(this, returnPackage)) moveTaskToBack(true)
             return
         }
-        val intent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        }
-        startActivity(intent)
+        MainActivity.returnToConsole(this)
     }
 
     private fun loadSlotSettings() {
