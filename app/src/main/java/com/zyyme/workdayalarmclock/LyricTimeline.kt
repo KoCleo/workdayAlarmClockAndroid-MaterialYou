@@ -24,12 +24,29 @@ internal class LyricTimeline private constructor(private val lines: List<Line>) 
 
     val isEmpty: Boolean get() = lines.isEmpty()
 
-    fun textAt(positionMs: Int): String? {
-        val index = lines.binarySearchBy(positionMs.toLong() + 200L) { it.timeMs.toLong() }
-        return lines.getOrNull(if (index >= 0) index else -index - 2)?.text
+    data class Frame(val text: String, val elapsedMs: Int, val durationMs: Int?, val playing: Boolean) {
+        fun scrollFraction(deltaMs: Long): Float {
+            val duration = durationMs ?: return 0f
+            val lead = minOf(400, duration / 8)
+            val tail = minOf(500, duration / 8)
+            return ((elapsedMs + deltaMs - lead).toFloat() / (duration - lead - tail)).coerceIn(0f, 1f)
+        }
+    }
+
+    fun textAt(positionMs: Int): String? = frameAt(positionMs)?.text
+
+    fun frameAt(positionMs: Int, trackDurationMs: Int = 0, playing: Boolean = false): Frame? {
+        val result = lines.binarySearchBy(positionMs.toLong() + ADVANCE_MS) { it.timeMs.toLong() }
+        val index = if (result >= 0) result else -result - 2
+        val line = lines.getOrNull(index) ?: return null
+        val start = (line.timeMs - ADVANCE_MS).coerceAtLeast(0)
+        val next = lines.getOrNull(index + 1)?.let { it.timeMs - ADVANCE_MS }
+        val end = if (trackDurationMs > start) minOf(next ?: trackDurationMs, trackDurationMs) else next
+        return Frame(line.text, (positionMs - start).coerceAtLeast(0), end?.minus(start)?.takeIf { it > 0 }, playing)
     }
 
     companion object {
+        private const val ADVANCE_MS = 200
         val EMPTY = LyricTimeline(emptyList())
         private val timeTag = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
         private val offsetTag = Regex("\\[offset:([+-]?\\d+)]", RegexOption.IGNORE_CASE)

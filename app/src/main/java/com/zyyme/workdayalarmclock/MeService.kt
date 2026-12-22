@@ -2982,13 +2982,17 @@ class MeService : Service() {
         return if (isPlayerControllable()) playbackDurationMs else 0
     }
 
-    fun getCurrentLyric(positionMs: Int?): String? {
+    fun getCurrentLyric(positionMs: Int?): String? = getCurrentLyricFrame(positionMs)?.text
+
+    internal fun getCurrentLyricFrame(positionMs: Int?): LyricTimeline.Frame? {
         if (!MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) return null
         // PREPARING/ERROR can temporarily interrupt position reads during a retry.
         // The position is reset along with lyric ownership for every new track.
-        val resolved = lyricDisplayPosition.resolve(positionMs, SystemClock.elapsedRealtime())
-        if (resolved != null && resolved >= 0) lastLyricPositionMs = resolved
-        return lyricTimeline.textAt(resolved ?: lastLyricPositionMs)
+        val resolved = positionMs?.takeIf { it >= 0 }
+        if (resolved != null) lastLyricPositionMs = resolved
+        // getPlaybackPosition already resolved the preview/seek target against the actual player.
+        val moving = resolved != null && playbackStateSnapshot == PlayerState.PLAYING && !lyricDisplayPosition.isHolding()
+        return lyricTimeline.frameAt(resolved ?: lastLyricPositionMs, getPlaybackDuration(), moving)
     }
 
     fun hasLyrics(): Boolean =

@@ -150,19 +150,18 @@ class ClockActivity : ScreenShapeActivity() {
      * 顶部歌词条的内容：这首歌有歌词就优先展示歌词，遇到空标记时保留上一句，
      * 只有这首歌完全没有歌词时才显示天气预警信息。
      */
-    private fun lyricsBarText(position: Int?): String {
-        if (XiaozhiCaption.active) return XiaozhiCaption.text
-        val service = MeService.me ?: return ""
-        if (showLyrics && service.hasLyrics()) {
-            return service.getCurrentLyric(position).orEmpty()
-        }
-        return service.weatherAlText
-    }
-
     internal fun refreshLyricsBar(position: Int? = MeService.me?.getPlaybackPosition()) {
         if (!::playbackOverlay.isInitialized) return
-        val label = findViewById<TextView>(R.id.tv_top)
-        setTextIfChanged(label, lyricsBarText(position))
+        val label = findViewById<ClockLyricView>(R.id.tv_top)
+        val service = MeService.me
+        when {
+            XiaozhiCaption.active -> label.showLine(XiaozhiCaption.text)
+            showLyrics && service?.hasLyrics() == true -> {
+                val frame = service.getCurrentLyricFrame(position)
+                label.showLine(frame?.text.orEmpty(), frame)
+            }
+            else -> label.showLine(service?.weatherAlText.orEmpty())
+        }
         updateLyricVisibility(label)
     }
 

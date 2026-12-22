@@ -3,13 +3,15 @@ package com.zyyme.workdayalarmclock
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
+import android.os.SystemClock
 import android.util.AttributeSet
-import android.view.Gravity
 import android.view.View
 import android.view.animation.LinearInterpolator
 import androidx.appcompat.widget.AppCompatTextView
+import androidx.core.view.ViewCompat
 import kotlin.math.ceil
 import kotlin.math.roundToLong
+import kotlin.math.roundToInt
 
 /** Scroll an overflowing lyric once, then leave its last characters visible. */
 internal class ClockLyricView @JvmOverloads constructor(
@@ -26,12 +28,30 @@ internal class ClockLyricView @JvmOverloads constructor(
     private var animator: ValueAnimator? = null
     private val resumeScroll = Runnable { updateScroll() }
 
+    private var frame: LyricTimeline.Frame? = null
+    private var sampledAt = 0L
+
+    fun showLine(value: String, sample: LyricTimeline.Frame? = null) {
+        val timed = sample?.takeIf { it.durationMs != null }
+        val changedMode = (frame == null) != (timed == null)
+        if (text.toString() != value) text = value
+        if (changedMode) {
+            stopScroll()
+            position = 0
+            if (timed == null && attached) post(resumeScroll)
+        }
+        frame = timed
+        sampledAt = SystemClock.uptimeMillis()
+        // Apply large jumps before the canvas is translated for drawing (especially on seek).
+        if (attached && timed != null) alignLine(false)
+        if (changedMode) invalidate()
+    }
+
     override fun onTextChanged(text: CharSequence?, start: Int, lengthBefore: Int, lengthAfter: Int) {
         super.onTextChanged(text, start, lengthBefore, lengthAfter)
         if (attached) {
             stopScroll()
             position = 0
-            scrollTo(0, 0)
             post(resumeScroll)
         }
     }
@@ -54,11 +74,31 @@ internal class ClockLyricView @JvmOverloads constructor(
     }
 
     override fun draw(canvas: Canvas) {
-        // TextView 在布局/重力变化时可能把 scrollX 写成异常的大值（下一帧才恢复），
-        // 导致文字整行移出可视区而闪现/若隐若现；绘制前强制回到本控件维护的滚动位置。
-        val desired = if (end > 0) position.coerceIn(0, end) else 0
-        if (scrollX != desired) scrollTo(desired, 0)
+        alignLine(true)
         super.draw(canvas)
+    }
+
+    private fun alignLine(drawing: Boolean) {
+        // A horizontally scrolling TextView lays out a centered line in a very wide
+        // virtual canvas. Anchor to the actual line, even on the first frame after a change.
+        val line = layout
+        val available = width - compoundPaddingLeft - compoundPaddingRight
+        if (line != null && line.lineCount > 0 && available > 0) {
+            val overflow = line.getLineWidth(0) - available
+            val sample = frame
+            if (overflow > 0f && sample != null) {
+                // Interpolate between player samples, but never run far ahead during a stall.
+                val delta = if (sample.playing) SystemClock.uptimeMillis() - sampledAt else 0L
+                val fraction = sample.scrollFraction(delta.coerceAtMost(350L))
+                position = (overflow * fraction).roundToInt()
+                if (sample.playing && delta < 350L && fraction < 1f && isShown && windowVisibility == VISIBLE) {
+                    if (drawing) ViewCompat.postInvalidateOnAnimation(this) else invalidate()
+                }
+            }
+            val offset = if (overflow <= 0f) overflow / 2f else minOf(position.toFloat(), overflow)
+            val desired = (line.getLineLeft(0) + offset).roundToInt()
+            if (scrollX != desired || scrollY != 0) scrollTo(desired, 0)
+        }
     }
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
@@ -87,25 +127,13 @@ internal class ClockLyricView @JvmOverloads constructor(
         if (visibleWidth <= 0) return
         val line = layout ?: return
         val target = (ceil(line.getLineWidth(0)).toInt() - visibleWidth).coerceAtLeast(0)
-        val targetGravity = Gravity.CENTER_VERTICAL or if (target > 0) Gravity.LEFT else Gravity.CENTER_HORIZONTAL
-        if (gravity != targetGravity) {
-            gravity = targetGravity
-            // Changing gravity rebuilds TextView's internal line; reset any
-            // stale/huge scroll offset immediately instead of leaving the line
-            // off-screen for a frame (visible as歌词若隐若现/闪现).
-            position = 0
-            scrollTo(0, 0)
-            post(resumeScroll) // TextView may rebuild its line without another onLayout.
-            return
-        }
         if (target != end) {
             stopScroll()
             end = target
             position = position.coerceAtMost(end)
         }
         position = position.coerceIn(0, end)
-        scrollTo(position, 0)
-        if (position >= end || animator?.isStarted == true) return
+        if (frame != null || position >= end || animator?.isStarted == true) return
         val lineText = text
         val characterCount = Character.codePointCount(lineText, 0, lineText.length)
         val speed = (38f + characterCount * 1.3f).coerceIn(45f, 150f) * resources.displayMetrics.density
@@ -115,7 +143,7 @@ internal class ClockLyricView @JvmOverloads constructor(
             interpolator = LinearInterpolator()
             addUpdateListener {
                 position = (it.animatedValue as Int).coerceIn(0, end)
-                scrollTo(position, 0)
+                invalidate()
             }
             start()
         }

@@ -195,11 +195,11 @@ class FaceClockActivity : ScreenShapeActivity() {
     internal fun refreshLyricsBar() {
         if (!resumed || !::lyrics.isInitialized) return
         val service = MeService.me
-        val line = if (lyricsEnabled && service != null) {
-            val text = service.getCurrentLyric(service.getPlaybackPosition()).orEmpty()
-            text.substringBefore('\n')
-        } else ""
-        if (lyrics.text.toString() != line) lyrics.text = line
+        val frame = if (lyricsEnabled && service != null) {
+            service.getCurrentLyricFrame(service.getPlaybackPosition())
+        } else null
+        val line = frame?.text.orEmpty().substringBefore('\n')
+        lyrics.showLine(line, frame)
         val hasLine = line.isNotEmpty()
         val target = if (hasLine && !playbackOverlay.isVisible) View.VISIBLE else View.INVISIBLE
         if (lyrics.visibility != target) lyrics.visibility = target

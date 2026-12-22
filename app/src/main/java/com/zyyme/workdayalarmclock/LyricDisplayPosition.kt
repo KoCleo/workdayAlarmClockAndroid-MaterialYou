@@ -46,6 +46,9 @@ internal class LyricDisplayPosition(
     }
 
     @Synchronized
+    fun isHolding(): Boolean = previewMs != null || seekTargetMs != null
+
+    @Synchronized
     fun resolve(actualMs: Int?, nowMs: Long): Int? {
         previewMs?.let { return it }
         val target = seekTargetMs ?: return actualMs
