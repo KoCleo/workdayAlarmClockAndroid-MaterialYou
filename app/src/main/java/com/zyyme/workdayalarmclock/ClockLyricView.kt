@@ -2,6 +2,7 @@ package com.zyyme.workdayalarmclock
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.util.AttributeSet
 import android.view.Gravity
 import android.view.View
@@ -52,6 +53,14 @@ internal class ClockLyricView @JvmOverloads constructor(
         super.onDetachedFromWindow()
     }
 
+    override fun draw(canvas: Canvas) {
+        // TextView 在布局/重力变化时可能把 scrollX 写成异常的大值（下一帧才恢复），
+        // 导致文字整行移出可视区而闪现/若隐若现；绘制前强制回到本控件维护的滚动位置。
+        val desired = if (end > 0) position.coerceIn(0, end) else 0
+        if (scrollX != desired) scrollTo(desired, 0)
+        super.draw(canvas)
+    }
+
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         super.onVisibilityChanged(changedView, visibility)
         if (attached) updateVisibility()
@@ -81,6 +90,11 @@ internal class ClockLyricView @JvmOverloads constructor(
         val targetGravity = Gravity.CENTER_VERTICAL or if (target > 0) Gravity.LEFT else Gravity.CENTER_HORIZONTAL
         if (gravity != targetGravity) {
             gravity = targetGravity
+            // Changing gravity rebuilds TextView's internal line; reset any
+            // stale/huge scroll offset immediately instead of leaving the line
+            // off-screen for a frame (visible as歌词若隐若现/闪现).
+            position = 0
+            scrollTo(0, 0)
             post(resumeScroll) // TextView may rebuild its line without another onLayout.
             return
         }
@@ -89,6 +103,7 @@ internal class ClockLyricView @JvmOverloads constructor(
             end = target
             position = position.coerceAtMost(end)
         }
+        position = position.coerceIn(0, end)
         scrollTo(position, 0)
         if (position >= end || animator?.isStarted == true) return
         val lineText = text
@@ -99,7 +114,7 @@ internal class ClockLyricView @JvmOverloads constructor(
             startDelay = if (position == 0) 400L else 0L
             interpolator = LinearInterpolator()
             addUpdateListener {
-                position = it.animatedValue as Int
+                position = (it.animatedValue as Int).coerceIn(0, end)
                 scrollTo(position, 0)
             }
             start()

@@ -12,12 +12,28 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import kotlin.math.asin
 import kotlin.math.min
 import kotlin.math.sqrt
+
+/**
+ * 当前物理屏幕是否属于竖向（或正方形）显示。
+ * 方屏设备带导航栏时内容区高度会略小于宽度，不能只看内容区的宽高。
+ */
+internal fun Context.isPortraitDisplay(): Boolean {
+    val wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    val size = Point()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
+        wm.defaultDisplay.getRealSize(size)
+    } else {
+        wm.defaultDisplay.getSize(size)
+    }
+    return size.y >= size.x
+}
 
 internal enum class ScreenMode(val id: Int, val label: String) {
     SQUARE(1, "方屏模式"), ROUND(2, "圆屏模式"), FLAT(3, "平切模式");

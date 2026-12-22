@@ -100,7 +100,7 @@ class ClockActivity : ScreenShapeActivity() {
     private var showLyrics = false
     private var isVerticalLayout = false
     private fun isPortraitWindow(shape: ScreenOutline): Boolean =
-        shape.height > shape.width || (shape.mode == ScreenMode.SQUARE && shape.height == shape.width)
+        shape.height > shape.width || (shape.mode == ScreenMode.SQUARE && isPortraitDisplay())
 
     private var isRoundScreen = false
 

@@ -84,8 +84,8 @@ class FaceClockActivity : ScreenShapeActivity() {
         frame.addView(controls)
         setContentView(frame)
         playbackOverlay = ClockPlayerOverlay(this, controls,
-            alignPortraitEdges = { it.height > it.width || (it.mode == ScreenMode.SQUARE && it.width == it.height) },
-            useWidePortraitCard = { screenShape.geometry.height >= screenShape.geometry.width },
+            alignPortraitEdges = ::isPortraitWindow,
+            useWidePortraitCard = { isPortraitWindow(screenShape.geometry) },
             onExit = { leave(toConsole = true) }, onStopPlayback = ::endAlarm,
             onVisibilityChanged = ::refreshLyricsBar,
             onSeekPreview = { position ->
@@ -169,6 +169,9 @@ class FaceClockActivity : ScreenShapeActivity() {
         alarm = false
         if (::playbackOverlay.isInitialized) playbackOverlay.resumeAutoHide()
     }
+
+    private fun isPortraitWindow(shape: ScreenOutline): Boolean =
+        shape.height > shape.width || (shape.mode == ScreenMode.SQUARE && isPortraitDisplay())
 
     private fun intentStyle() = ClockStyle.fromName(intent.getStringExtra(STYLE))?.takeIf { it.isExtraFace } ?: ClockStyle.FLIP
 

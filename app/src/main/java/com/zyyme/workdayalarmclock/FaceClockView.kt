@@ -132,10 +132,14 @@ internal class FaceClockView(context: Context) : View(context) {
         }
     }
 
+    private fun isPortraitLayout(): Boolean =
+        outline.height > outline.width ||
+            (outline.mode == ScreenMode.SQUARE && context.isPortraitDisplay())
+
     private fun drawFlip(canvas: Canvas, accent: Int) {
         val w = outline.width.toFloat()
         val h = outline.height.toFloat()
-        val stacked = h > w * 1.17f
+        val stacked = isPortraitLayout() || h > w * 1.17f
         val shortEdge = minOf(w, h)
         val gap = (shortEdge * .04f).coerceAtLeast(context.dp(4).toFloat())
         val footer = if (metadata.isNotEmpty()) context.dp(26).toFloat() else 0f
@@ -244,7 +248,7 @@ internal class FaceClockView(context: Context) : View(context) {
         val markerColor = ColorUtils.blendARGB(palette.surface, palette.muted, .50f)
         val numeralColor = ColorUtils.blendARGB(palette.surface, palette.muted, .90f)
 
-        val portrait = outline.height > outline.width
+        val portrait = isPortraitLayout()
         if (!outline.curved && !portrait) {
             drawSquareEdgeMarks(canvas, shortEdge, markerColor, numeralColor)
         } else {

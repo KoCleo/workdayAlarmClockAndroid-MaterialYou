@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -290,7 +289,7 @@ class ClockStyleSettingsActivity : ScreenShapeActivity() {
 
     private fun rotateClock() {
         val previous = MeSettings.getInt(this, CLOCK_ORIENTATION, ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
-        val portrait = resources.configuration.orientation == Configuration.ORIENTATION_PORTRAIT
+        val portrait = isPortraitDisplay()
         val next = when (previous) {
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
