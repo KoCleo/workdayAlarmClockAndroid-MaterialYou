@@ -70,6 +70,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.collections.iterator
 import kotlin.jvm.java
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -322,6 +323,7 @@ class MeService : Service() {
     private var requestedLyricSong: LyricSong? = null
     private var lyricTimeline = LyricTimeline.EMPTY
     private var lyricVersion = 0
+    @Volatile private var lyricLongRetries = 0
     @Volatile private var lastLyricPositionMs = 0
     private val lyricDisplayPosition = LyricDisplayPosition()
     // Go can replay the same URL on completion without sending another SONGID.
@@ -659,7 +661,7 @@ class MeService : Service() {
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             intent.putExtra("clockMode", true)
             startActivity(intent)
-            print2LogView("自动回到时钟")
+            print2LogView("自动返回时钟")
         }
         autoBackClockHandler.postDelayed(autoBackClockRunnable!!, 20000)
     }
@@ -2791,7 +2793,7 @@ class MeService : Service() {
 
     /**
      * 回到时钟，给小智的 self.app.clock 用。
-     * 走和「自动回到时钟」同一套：按「使用大屏时钟」开关在 DeskActivity / ClockActivity 之间选。
+     * 走和「自动返回时钟」同一套：按「使用大屏时钟」开关在 DeskActivity / ClockActivity 之间选。
      */
     fun openClock(): String {
         val deskClock = MeSettings.isEnabled(this, MeSettings.KEY_DESK_CLOCK)
@@ -2911,7 +2913,7 @@ class MeService : Service() {
             if (resumeAfterAudioFocusGain) {
                 requestResumePlayback()
             }
-            // 无论之前是否在播放，重新获得焦点后都要安排自动回到时钟
+            // 无论之前是否在播放，重新获得焦点后都要安排自动返回时钟
             scheduleAutoBackToClock()
         }
     }
@@ -3015,6 +3017,7 @@ class MeService : Service() {
     private fun setLyricSong(song: LyricSong?, restored: LyricTimeline = LyricTimeline.EMPTY) {
         if (currentLyricSong != song) {
             lyricVersion++
+            lyricLongRetries = 0
             currentLyricSong = song
             requestedLyricSong = null
             lyricTimeline = restored
@@ -3059,6 +3062,17 @@ class MeService : Service() {
                         } else {
                             requestedLyricSong = null
                             print2LogView("获取歌词失败: ${e.message}")
+                            // 酷狗歌词请求偶尔会因为网络抖动失败；只要这首歌还在播放，
+                            // 隔一会儿再试几次，不要整首歌都失去歌词。
+                            if (song.source == "kugou" && lyricLongRetries < 3 &&
+                                !isStop && currentLyricSong == song) {
+                                lyricLongRetries++
+                                mainHandler.postDelayed({
+                                    if (!isStop && currentLyricSong == song && lyricTimeline.isEmpty) {
+                                        syncLyricsSetting()
+                                    }
+                                }, 15000L)
+                            }
                         }
                     }
                 }
@@ -3104,14 +3118,33 @@ class MeService : Service() {
         return if (lyric.contains("[")) lyric else decodeBase64Text(lyric)
     }
 
-    private fun fetchKugouLyric(songId: String): String {
-        val hash = songId.substringBefore('_')
-        val searchUrl = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=" +
-            URLEncoder.encode(hash, "UTF-8") + "&album_audio_id="
-        val searchJson = JSONObject(httpGetText(searchUrl))
-        val candidates = searchJson.optJSONArray("candidates")
-        if (candidates == null || candidates.length() == 0) return ""
-        val candidate = candidates.optJSONObject(0) ?: return ""
+    private data class KugouCandidate(
+        val json: JSONObject,
+        val titleMatch: Boolean,
+        val artistMatch: Boolean,
+        val durationDiff: Long,
+        val score: Int,
+        val order: Int
+    )
+
+    private fun normalizeLyricMatch(text: String): String =
+        text.lowercase().filter { it.isLetterOrDigit() }
+
+    private fun kugouTitleMatches(track: String, candidate: String): Boolean {
+        val a = normalizeLyricMatch(track)
+        val b = normalizeLyricMatch(candidate)
+        if (a.isEmpty() || b.isEmpty()) return false
+        return a == b || b.contains(a) || a.contains(b)
+    }
+
+    private fun kugouArtistMatches(track: String, candidate: String): Boolean {
+        val a = normalizeLyricMatch(track)
+        val b = normalizeLyricMatch(candidate)
+        if (a.isEmpty() || b.isEmpty()) return false
+        return a == b || b.contains(a) || a.contains(b)
+    }
+
+    private fun downloadKugouLyric(candidate: JSONObject): String {
         val id = candidate.optString("id")
         val accesskey = candidate.optString("accesskey")
         if (id.isEmpty() || accesskey.isEmpty()) return ""
@@ -3120,6 +3153,106 @@ class MeService : Service() {
             "&fmt=lrc&charset=utf8"
         val downloadJson = JSONObject(httpGetText(downloadUrl))
         return decodeBase64Text(downloadJson.optString("content"))
+    }
+
+    private fun hasTimedLyricLines(lrc: String): Boolean {
+        val timeTag = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+        for (row in lrc.lineSequence()) {
+            val tag = timeTag.findAll(row).lastOrNull() ?: continue
+            if (row.substring(tag.range.last + 1).trim().isNotEmpty()) return true
+        }
+        return false
+    }
+
+    private fun isPureMusicKugouLyric(lrc: String): Boolean {
+        val timeTag = Regex("\\[(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?]")
+        var hasLine = false
+        for (row in lrc.lineSequence()) {
+            val tag = timeTag.findAll(row).lastOrNull() ?: continue
+            val text = row.substring(tag.range.last + 1).trim()
+            if (text.isEmpty()) continue
+            hasLine = true
+            if (!text.contains("纯音乐")) return false
+        }
+        return hasLine
+    }
+
+    private fun isUsableKugouLyric(lrc: String, trackTitle: String): Boolean {
+        if (lrc.isBlank() || !hasTimedLyricLines(lrc)) return false
+        // 酷狗有时返回“TME AI 字幕”这类噪声歌词，不能当作正常歌词显示
+        if (lrc.contains("本字幕由TME AI") || lrc.contains("AI技术生成")) return false
+        // 英文歌名配到中文标题歌词，基本可以判定是错歌；避免给纯音乐配错歌词
+        val lrcTitle = Regex("\\[ti:([^]]*)]", RegexOption.IGNORE_CASE)
+            .find(lrc)?.groupValues?.get(1)?.trim().orEmpty()
+        if (trackTitle.isNotEmpty() && trackTitle.all { it.code < 128 } &&
+            lrcTitle.any { it.code >= 0x2E80 }) {
+            return false
+        }
+        return true
+    }
+
+    private fun fetchKugouLyric(songId: String): String {
+        val hash = songId.substringBefore('_')
+
+        // 用歌曲信息里的歌名/歌手/时长来匹配歌词候选项。酷狗歌词搜索经常把
+        // “The Seasons ... / 纯音乐，请欣赏”这类兜底候选排在第一位，直接取
+        // candidates[0] 会让有歌词的歌也只显示“纯音乐，请欣赏”。
+        val info = JSONObject(
+            httpGetText("https://m.kugou.com/app/i/getSongInfo.php?cmd=playInfo&hash=" +
+                URLEncoder.encode(hash, "UTF-8"))
+        )
+        val trackTitle = info.optString("songName").trim()
+        val trackArtist = info.optString("singerName").trim()
+        val trackDurationMs = info.optString("timeLength").toLongOrNull()?.times(1000L) ?: 0L
+
+        // 注意：带 album_audio_id 搜索时有些歌（例如 57738B...）会直接返回 0 个候选，
+        // 这里保持原接口用法，不传 album_audio_id。
+        val searchUrl = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=&hash=" +
+            URLEncoder.encode(hash, "UTF-8") + "&album_audio_id="
+        val searchJson = JSONObject(httpGetText(searchUrl))
+        val candidates = searchJson.optJSONArray("candidates")
+        if (candidates == null || candidates.length() == 0) throw IOException("酷狗歌词接口无候选")
+
+        val all = (0 until candidates.length()).mapNotNull { candidates.optJSONObject(it) }
+        if (all.isEmpty()) throw IOException("酷狗歌词接口无候选")
+        // 拿不到歌曲信息时保持原来行为，避免因为歌曲信息接口失败而完全没有歌词
+        if (trackTitle.isEmpty()) {
+            val lrc = downloadKugouLyric(all.first())
+            if (lrc.isNotBlank()) return lrc
+            throw IOException("酷狗歌词为空")
+        }
+
+        val matched = all.mapIndexedNotNull { index, candidate ->
+            val titleMatch = kugouTitleMatches(trackTitle, candidate.optString("song"))
+            val artistMatch = kugouArtistMatches(trackArtist, candidate.optString("singer"))
+            val candidateDuration = candidate.optString("duration").toLongOrNull() ?: 0L
+            val durationDiff = if (trackDurationMs > 0 && candidateDuration > 0) {
+                abs(candidateDuration - trackDurationMs)
+            } else {
+                Long.MAX_VALUE
+            }
+            if (titleMatch || (artistMatch && durationDiff <= 5000L)) {
+                KugouCandidate(candidate, titleMatch, artistMatch, durationDiff,
+                    candidate.optInt("score"), index)
+            } else {
+                null
+            }
+        }.sortedWith(
+            compareByDescending<KugouCandidate> { it.titleMatch }
+                .thenByDescending { it.artistMatch }
+                .thenBy { it.durationDiff }
+                .thenByDescending { it.score }
+                .thenBy { it.order }
+        )
+        for (candidate in matched.take(8)) {
+            val lrc = downloadKugouLyric(candidate.json)
+            if (isUsableKugouLyric(lrc, trackTitle)) return lrc
+        }
+
+        // 没有匹配到可信歌词时，只接受酷狗明确的“纯音乐”占位歌词
+        val firstLrc = downloadKugouLyric(all.first())
+        if (isPureMusicKugouLyric(firstLrc)) return firstLrc
+        throw IOException("酷狗歌词未匹配到歌曲")
     }
 
     private fun stopPlayback(resetProgress: Boolean = true) {

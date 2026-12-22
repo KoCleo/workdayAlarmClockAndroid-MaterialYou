@@ -270,7 +270,7 @@ class ClockStyleSettingsActivity : ScreenShapeActivity() {
                 MeSettings.setInt(this, MeSettings.KEY_CLOCK_SHRINK, selected)
                 refreshMenu()
                 dialog.dismiss()
-            }.show()
+            }.setNegativeButton("取消", null).show()
     }
 
     private fun showSlotOptions(slot: Int) {

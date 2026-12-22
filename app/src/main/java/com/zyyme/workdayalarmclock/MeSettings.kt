@@ -41,7 +41,7 @@ object MeSettings {
     const val KEY_CLOCK_SHRINK = "clock_shrink"
     // 开机开热点（辅助功能）
     const val KEY_AP = "ap"
-    // 自动回到时钟
+    // 自动返回时钟
     const val KEY_AUTO_BACK_CLOCK = "auto_back_clock"
     // 通知转发地址
     const val KEY_NOTIFICATION_FORWARD_URL = "notification_forward_url"

@@ -114,7 +114,7 @@ class MainActivity : ScreenShapeActivity() {
     private val idleReturnRunnable = Runnable {
         if (!isActivityVisible || isFinishing) return@Runnable
         if (!MeSettings.isEnabled(this, MeSettings.KEY_AUTO_BACK_CLOCK)) return@Runnable
-        // 控制台 20 秒无操作：回到表盘（和服务的自动回到时钟走同一个入口）
+        // 控制台 20 秒无操作：回到表盘（和服务的自动返回时钟走同一个入口）
         val intent = MeSettings.createClockIntent(this)
         intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
         intent.putExtra("clockMode", true)
@@ -183,7 +183,7 @@ class MainActivity : ScreenShapeActivity() {
         SettingMenuItem(MeSettings.KEY_NO_SCREEN, "无屏设备模式",
             "开启后单击电源键为唤醒小智或1键，小智唤醒会播放提示音。"),
         SettingMenuItem(MeSettings.KEY_CLOCK, "时钟模式","启动后自动进入时钟界面"),
-        SettingMenuItem(MeSettings.KEY_AUTO_BACK_CLOCK, "自动回到时钟", "20秒无操作后自动进入时钟模式。"),
+        SettingMenuItem(MeSettings.KEY_AUTO_BACK_CLOCK, "自动返回时钟", "20秒无操作后自动进入时钟模式。"),
         SettingMenuItem(MeSettings.KEY_LANDSCAPE, "锁定横屏"),
         SettingMenuItem(MeSettings.KEY_VERTICAL, "强制竖屏布局"),
         SettingMenuItem(MeSettings.KEY_AP, "开机自启热点(辅助功能)"),
@@ -657,7 +657,7 @@ class MainActivity : ScreenShapeActivity() {
         val rows = mutableListOf(
             MaterialMenuEntry(OPEN_CLOCK, navigation, "进入时钟模式"),
             MaterialMenuEntry(SELECT_CLOCK_STYLE, navigation, "时钟样式", ClockStyle.read(this).label),
-            MaterialMenuEntry(OPEN_WEB, navigation, "打开 Web 控制台"),
+            MaterialMenuEntry(OPEN_WEB, navigation, "进入控制台"),
             MaterialMenuEntry(OPEN_APPLIST, navigation, "打开应用列表"),
             MaterialMenuEntry(MENU_FAST_FORWARD, navigation, "播放快进"),
         )
