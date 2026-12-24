@@ -2,17 +2,27 @@ package com.zyyme.workdayalarmclock
 
 import android.accessibilityservice.AccessibilityService
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MeAccessibilityService : AccessibilityService() {
 
@@ -118,6 +128,7 @@ class MeAccessibilityService : AccessibilityService() {
     private var lastClickTime = 0L
     private var lastClickText: String? = null
     private var lastApActionTime = 0L
+    private var backButtonView: View? = null
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
@@ -374,6 +385,104 @@ class MeAccessibilityService : AccessibilityService() {
         return error ?: result ?: notFound(index)
     }
 
+    /**
+     * 往清单里的第 [index] 个输入框填 [text]，覆盖原有内容，空串清空。
+     * 密码框也能填；填完只报字符数，不把内容回带出去。
+     */
+    fun inputText(index: Int, text: String): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
+            return "系统版本太低，不支持无障碍填字"
+        }
+        var result: String? = null
+        val error = forEachActionable { current, node, _, _ ->
+            if (current == index) {
+                result = fillText(node, text)
+                true
+            } else {
+                false
+            }
+        }
+        return error ?: result ?: notFound(index)
+    }
+
+    private fun fillText(node: AccessibilityNodeInfo, text: String): String {
+        val className = node.className?.toString().orEmpty()
+        val looksEditable = isEditableNode(node) || className.contains("EditText") ||
+            hasAction(node, AccessibilityNodeInfo.ACTION_SET_TEXT)
+        if (!looksEditable) return "这一条不是输入框，不能填字"
+        node.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+        val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        }
+        return if (node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            "已填入 ${text.length} 个字符"
+        } else {
+            "填字失败：这个输入框不接受无障碍填字（多半是自绘控件）"
+        }
+    }
+
+    /**
+     * 把清单里的第 [index] 个滑块调到 [percent]（0~100）。
+     * 走无障碍标准接口 ACTION_SET_PROGRESS（Android 6.0+），
+     * 自绘滑块没有范围信息或不接受该动作时会失败。
+     */
+    fun setProgress(index: Int, percent: Int): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return "系统版本太低，不支持无障碍调节滑块（需要 Android 6.0 及以上）"
+        }
+        val target = percent.coerceIn(0, 100)
+        var result: String? = null
+        val error = forEachActionable { current, node, mainText, _ ->
+            if (current == index) {
+                result = applyProgress(node, mainText, target)
+                true
+            } else {
+                false
+            }
+        }
+        return error ?: result ?: notFound(index)
+    }
+
+    private fun applyProgress(node: AccessibilityNodeInfo, mainText: String, percent: Int): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return "系统版本太低，不支持无障碍调节滑块（需要 Android 6.0 及以上）"
+        }
+        val label = if (mainText.isEmpty()) "这个滑块" else "「${clip(mainText, DUMP_TEXT_MAX)}」"
+        if (!hasSetProgressAction(node)) {
+            return "这一条不是滑块，不能调节进度"
+        }
+        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) node.rangeInfo else null
+        if (info == null) return "滑块没有进度范围信息，调不了"
+        val value = info.min + (info.max - info.min) * percent / 100f
+        val args = Bundle().apply {
+            putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, value)
+        }
+        val action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+        return if (node.performAction(action, args)) {
+            "已把${label}调到 $percent%（数值 ${formatProgressValue(value)}）"
+        } else {
+            "调节失败：$label 不接受无障碍设进度（多半是自绘滑块）"
+        }
+    }
+
+    /** 滑块进度按 0~100 百分比显示；没有范围信息时返回 null */
+    private fun sliderPercent(node: AccessibilityNodeInfo): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) return null
+        val info = node.rangeInfo ?: return null
+        val span = info.max - info.min
+        if (span <= 0f) return null
+        return (((info.current - info.min) / span) * 100f).roundToInt().coerceIn(0, 100)
+    }
+
+    private fun formatProgressValue(value: Float): String {
+        val rounded = value.roundToInt()
+        return if (abs(value - rounded) < 0.05f) {
+            rounded.toString()
+        } else {
+            String.format(Locale.US, "%.1f", value)
+        }
+    }
+
     /** 滚第 [index] 条所在的可滚区域，[forward] 为 true 表示往后翻（看下面的内容） */
     fun scrollNode(index: Int, forward: Boolean): String {
         var result: String? = null
@@ -388,17 +497,20 @@ class MeAccessibilityService : AccessibilityService() {
         return error ?: result ?: notFound(index)
     }
 
-    /** back / home / recents 这类全局动作，不依赖屏幕上的任何节点 */
+    /**
+     * back / home / recents / enter 这类按键，不依赖屏幕上找到的节点（enter 例外，要看输入焦点）。
+     */
     fun performGlobalKey(name: String): String {
+        val key = name.trim().lowercase()
+        if (key == "enter") return pressEnterKey()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.JELLY_BEAN) {
             return "系统版本太低，不支持全局动作"
         }
-        val key = name.trim().lowercase()
         val action = when (key) {
             "back" -> GLOBAL_ACTION_BACK
             "home" -> GLOBAL_ACTION_HOME
             "recents" -> GLOBAL_ACTION_RECENTS
-            else -> return "不支持的按键：$name（只认 back / home / recents）"
+            else -> return "不支持的按键：$name（只认 back / home / recents / enter）"
         }
         if (!performGlobalAction(action)) return "执行失败：系统拒绝了 $key"
         return when (key) {
@@ -406,6 +518,25 @@ class MeAccessibilityService : AccessibilityService() {
             "home" -> "已回到桌面"
             else -> "已打开多任务"
         }
+    }
+
+    /**
+     * 发送回车/输入法完成键。
+     * 只有 Android 11+ 有 ACTION_IME_ENTER；老系统没有能发送按键的无障碍接口，直接报不支持。
+     */
+    private fun pressEnterKey(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return "系统版本太低，不支持无障碍回车（需要 Android 11 及以上）"
+        }
+        clearNodeCache()
+        val focused = rootInActiveWindow
+            ?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (focused != null &&
+            focused.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        ) {
+            return "已按回车"
+        }
+        return "发送回车失败：当前没有输入焦点"
     }
 
     /**
@@ -418,6 +549,7 @@ class MeAccessibilityService : AccessibilityService() {
     private fun forEachActionable(
         visitor: (index: Int, node: AccessibilityNodeInfo, mainText: String, bounds: Rect) -> Boolean
     ): String? {
+        clearNodeCache()
         val root = rootInActiveWindow
             ?: return "rootInActiveWindow 为 null（辅助功能没连上，或当前没有可交互窗口）"
         val rootBounds = Rect().also { root.getBoundsInScreen(it) }
@@ -455,6 +587,28 @@ class MeAccessibilityService : AccessibilityService() {
         walk(root, null)
         root.recycle()
         return if (index == 0) "当前界面没有找到可点的节点" else null
+    }
+
+    /**
+     * 清掉系统给本服务维护的无障碍节点缓存。
+     * 服务配置了 packageNames 只收设置页/安装器事件，别的应用滑动时内容变化事件进不来，
+     * 框架节点缓存不会失效，读屏会一直读到旧界面，所以每次遍历前主动清一次。
+     * Android 13 起用公开的 AccessibilityService.clearCache()，更老的系统反射隐藏的
+     * AccessibilityInteractionClient.clearCache()；清不掉只打日志，不影响后续读取。
+     */
+    private fun clearNodeCache() {
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                javaClass.getMethod("clearCache").invoke(this)
+            } else {
+                val clientClass =
+                    Class.forName("android.view.accessibility.AccessibilityInteractionClient")
+                val client = clientClass.getMethod("getInstance").invoke(null)
+                clientClass.getMethod("clearCache").invoke(client)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "清无障碍节点缓存失败：$e")
+        }
     }
 
     private fun clickNode(node: AccessibilityNodeInfo, mainText: String): String {
@@ -518,9 +672,19 @@ class MeAccessibilityService : AccessibilityService() {
             "${clip(subText, DUMP_SUB_MAX)}|$center|${actionNames(node)}"
     }
 
-    /** 主文本：text 优先，没有再退到 contentDescription（「返回」「更多选项」这类图标按钮只有后者） */
-    private fun textOf(node: AccessibilityNodeInfo): String =
-        clean(node.text?.toString().orEmpty()).ifEmpty { clean(node.contentDescription?.toString().orEmpty()) }
+    /**
+     * 主文本：text 优先，没有再退到 contentDescription（「返回」「更多选项」这类图标按钮只有后者）。
+     * 密码框一律不读真实内容，只报「有n个字符」。
+     */
+    private fun textOf(node: AccessibilityNodeInfo): String {
+        if (isPasswordNode(node)) {
+            val len = node.text?.toString().orEmpty().length
+            return "有${len}个字符"
+        }
+        return clean(node.text?.toString().orEmpty()).ifEmpty {
+            clean(node.contentDescription?.toString().orEmpty())
+        }
+    }
 
     /**
      * 子树里有用的那点文字，最多 [DUMP_SUB_SEGMENTS] 段，跳过和主文本重复的。
@@ -558,6 +722,10 @@ class MeAccessibilityService : AccessibilityService() {
             isCheckableNode(node) || className.contains("Switch") ||
                 className.contains("CheckBox") || className.contains("ToggleButton") ->
                 if (isCheckedNode(node)) "switch:on" else "switch:off"
+            isSliderNode(node) || className.contains("SeekBar") || className.contains("Slider") -> {
+                val percent = sliderPercent(node)
+                if (percent == null) "slider" else "slider:$percent%"
+            }
             className.contains("Button") -> "button"
             isScrollableNode(node) -> "list"
             className.contains("Item") || className.contains("Layout") -> "row"
@@ -583,6 +751,11 @@ class MeAccessibilityService : AccessibilityService() {
                 AccessibilityNodeInfo.ACTION_COLLAPSE -> names.add("collapse")
                 AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS -> names.add("afocus")
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                action.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+            ) {
+                names.add("slide")
+            }
         }
         // 能点的节点必然带 afocus，那是实现细节不是用户动作，纯噪音；
         // 只有点不了、只能靠焦点导航的（比如列表容器）才保留，那才是信息
@@ -591,9 +764,11 @@ class MeAccessibilityService : AccessibilityService() {
     }
 
 
-    /** 能点的判定：Clickable 一个字段不够，开关/输入框/列表都不带 CLICK */
+    /** 能点的判定：Clickable 一个字段不够，开关/输入框/列表/滑块都不带 CLICK */
     private fun isActionable(node: AccessibilityNodeInfo): Boolean {
-        if (node.isClickable || node.isScrollable || isCheckableNode(node) || isEditableNode(node)) {
+        if (node.isClickable || node.isScrollable || isCheckableNode(node) ||
+            isEditableNode(node) || isSliderNode(node)
+        ) {
             return true
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) return false
@@ -602,9 +777,29 @@ class MeAccessibilityService : AccessibilityService() {
         }
     }
 
+    /**
+     * 滑块判定：支持 SET_PROGRESS 动作，或带进度范围（RangeInfo）的 SeekBar 类控件。
+     * 音量条/亮度条/播放进度条本身不可点击，不专门认出来就进不了可操作清单。
+     */
+    private fun isSliderNode(node: AccessibilityNodeInfo): Boolean {
+        if (hasSetProgressAction(node)) return true
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.KITKAT) return false
+        if (node.rangeInfo == null) return false
+        val className = node.className?.toString().orEmpty()
+        return className.contains("SeekBar") || className.contains("Slider") ||
+            className.contains("RatingBar")
+    }
+
+    private fun hasSetProgressAction(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            hasAction(node, AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id)
+
     // 下面三个属性/方法都是 API 18+ 才有，老机器上不能直接碰
     private fun isEditableNode(node: AccessibilityNodeInfo): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isEditable
+
+    private fun isPasswordNode(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isPassword
 
     private fun isCheckableNode(node: AccessibilityNodeInfo): Boolean =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR2 && node.isCheckable
@@ -656,6 +851,8 @@ class MeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        Log.d(TAG, "onServiceConnected：辅助功能已连接")
+        addBackButton()
         // 开机开热点时设置页可能已经打开、事件也发完了，这里补点一次
         if (System.currentTimeMillis() < apTaskDeadline) {
             Handler(Looper.getMainLooper()).postDelayed({ handleSettings() }, 1500L)
@@ -679,13 +876,72 @@ class MeAccessibilityService : AccessibilityService() {
         MeUpdater.openInstallPermissionSettings(this)
     }
 
+    /**
+     * 屏幕左上角贴一个 10dp 全透明按钮，点一下返回。
+     * 用 TYPE_ACCESSIBILITY_OVERLAY，不用申请悬浮窗权限；API 22 以下没有这个窗口类型，不显示。
+     */
+    private fun addBackButton() {
+        if (backButtonView != null) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP_MR1) {
+            Log.d(TAG, "系统版本低于 5.1，不显示悬浮返回按钮")
+            return
+        }
+        val size = (15 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        val view = View(this).apply {
+            setBackgroundColor(Color.TRANSPARENT)
+            setOnClickListener {
+                Log.d(TAG, "悬浮返回按钮被点击")
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            setOnLongClickListener {
+                Log.d(TAG, "悬浮返回按钮被长按")
+                performGlobalAction(GLOBAL_ACTION_RECENTS)
+                true
+            }
+        }
+        val params = WindowManager.LayoutParams(
+            size,
+            size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = 0
+            y = 0
+        }
+        try {
+            (getSystemService(Context.WINDOW_SERVICE) as WindowManager).addView(view, params)
+            backButtonView = view
+            Log.d(TAG, "悬浮返回按钮已添加，尺寸 ${size}px")
+        } catch (e: Exception) {
+            Log.w(TAG, "添加悬浮返回按钮失败：$e")
+        }
+    }
+
+    private fun removeBackButton() {
+        val view = backButtonView ?: return
+        backButtonView = null
+        try {
+            (getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(view)
+        } catch (e: Exception) {
+            Log.w(TAG, "移除悬浮返回按钮失败：$e")
+        }
+    }
+
     override fun onUnbind(intent: Intent?): Boolean {
+        Log.d(TAG, "onUnbind：辅助功能已断开")
         instance = null
+        removeBackButton()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        Log.d(TAG, "onDestroy：辅助功能已销毁")
         instance = null
+        removeBackButton()
         super.onDestroy()
     }
 }

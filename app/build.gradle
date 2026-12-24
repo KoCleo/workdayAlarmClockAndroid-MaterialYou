@@ -12,8 +12,8 @@ android {
         minSdk 14
         multiDexEnabled true
         targetSdk 32
-        versionCode 197
-        versionName "61.32"
+        versionCode 198
+        versionName "61.7"
         // 只保留应用实际使用的语言资源，去掉 AndroidX/Material 自带的其他语言包
         resourceConfigurations += ["zh", "zh-rCN"]
 
@@ -82,6 +82,13 @@ android {
 }
 
 def targetOutputDir = new File(rootDir, "app/release")
+
+// 一次按顺序编译 full / x86 / arm7 三个架构的 release 包
+tasks.register("assembleAllRelease") {
+    group = "build"
+    description = "编译三个架构的 release 包（full / x86 / arm7）"
+    dependsOn "assembleFullRelease", "assembleX86Release", "assembleArm7Release"
+}
 
 afterEvaluate {
     android.applicationVariants.all { variant ->

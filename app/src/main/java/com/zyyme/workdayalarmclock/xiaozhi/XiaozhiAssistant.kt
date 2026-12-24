@@ -15,6 +15,7 @@ import android.os.SystemClock
 import com.zyyme.workdayalarmclock.MeAccessibilityService
 import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
+import com.zyyme.workdayalarmclock.MeViomiLed
 import com.zyyme.workdayalarmclock.MeYsLed
 import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
 import com.zyyme.workdayalarmclock.womic.WomicMicServer
@@ -46,7 +47,7 @@ object XiaozhiAssistant {
     /** 切了通话模式但没有蓝牙时，等路由稳定再放提示音的延时 */
     private const val WAKE_CHIME_ROUTE_SETTLE_MS = 300L
     /** 读屏动作（点/滚/按键）之后到再读屏之间至少等这么久，等界面切换/动画稳定 */
-    private const val SCREEN_SETTLE_MS = 3000L
+    private const val SCREEN_SETTLE_MS = 2000L
 
     // ---- 说话打断：播报期间靠音量突增判「有人在说话」 ----
     /** 判定窗口（帧），每帧 = 一次 read = 20ms */
@@ -256,8 +257,10 @@ object XiaozhiAssistant {
         }
         stateMachine.autoContinue = cfg.autoContinue
         stateMachine.silenceTimeoutMs = cfg.silenceTimeoutMs
-        // AI 降噪关掉且没有会话在跑，就把模型会话还回去（0.54MB 权重 + ORT 的 arena 不白占）
-        if (!cfg.aiDenoise && !sessionActive) VoiceWakeBridge.releaseDenoise()
+        // AI 降噪关掉且没有会话在跑、WoMic 兜底也不在用，就把模型会话还回去（0.54MB 权重 + ORT 的 arena 不白占）
+        if (!cfg.aiDenoise && !sessionActive && !WomicMicServer.isFallbackAiDenoiseActive()) {
+            VoiceWakeBridge.releaseDenoise()
+        }
         if (!cfg.enabled && sessionActive) stop("模块已关闭")
         // 开关或唤醒词改过都要重新同步待机监听
         syncIdleListening()
@@ -839,7 +842,7 @@ object XiaozhiAssistant {
             // 辅助功能在跑才把屏幕工具挂上去；关掉后网关下次取目录就看不见它们
             allowScreen = MeAccessibilityService.isRunning,
             screenDump = {
-                // 刚点完/滚完/按完马上读屏，读到的多半还是旧界面；等满 3 秒再读
+                // 刚点完/滚完/按完马上读屏，读到的多半还是旧界面；等满 2 秒再读
                 val elapsed = SystemClock.uptimeMillis() - lastScreenActionAt
                 val wait = SCREEN_SETTLE_MS - elapsed
                 if (lastScreenActionAt != 0L && wait > 0) {
@@ -858,9 +861,22 @@ object XiaozhiAssistant {
                 lastScreenActionAt = SystemClock.uptimeMillis()
                 result
             },
+            screenInput = { index, text ->
+                // 只记条数和字数，文字内容不落日志
+                log("读屏输入 $index 共${text.length}字")
+                val result = host?.screenInput(index, text) ?: "设备未就绪"
+                lastScreenActionAt = SystemClock.uptimeMillis()
+                result
+            },
             screenScroll = { index, forward ->
                 log("读屏滚动 $index ${if (forward) "down" else "up"}")
                 val result = host?.screenScroll(index, forward) ?: "设备未就绪"
+                lastScreenActionAt = SystemClock.uptimeMillis()
+                result
+            },
+            screenSlide = { index, percent ->
+                log("读屏调节滑块 $index 到 $percent%")
+                val result = host?.screenSlide(index, percent) ?: "设备未就绪"
                 lastScreenActionAt = SystemClock.uptimeMillis()
                 result
             },
@@ -992,20 +1008,24 @@ object XiaozhiAssistant {
             XiaozhiStateMachine.State.HANDSHAKING -> {
                 setCaption("连接中…")
                 MeService.me?.ysSetLedsValue(MeYsLed.CONNECT_1, MeYsLed.CONNECT_3)
+                MeViomiLed.setAll(255,138,104)
             }
             XiaozhiStateMachine.State.LISTENING -> {
                 setCaption("聆听中…")
                 MeService.me?.ysSetLedsValue(MeYsLed.TALKING_1, MeYsLed.TALKING_6)
+                MeViomiLed.setAll(225,220,30)
             }
             XiaozhiStateMachine.State.THINKING -> setCaption("思考中…")
             XiaozhiStateMachine.State.SPEAKING -> {
                 // 文字更新由 sentence_start 负责
 //                MeService.me?.ysSetLedsValue(MeYsLed.VIOLENCE_1, MeYsLed.VIOLENCE_4)
                 MeService.me?.ysSetLedsValue(MeYsLed.HAPPY_1, MeYsLed.HAPPY_2)
+                MeViomiLed.setAll(104,210,255)
             }
             XiaozhiStateMachine.State.IDLE,
             XiaozhiStateMachine.State.ERROR -> {
                 MeService.me?.ysSetLedsValue(MeYsLed.EMPTY)
+                MeViomiLed.off()
             }
         }
     }

@@ -73,7 +73,9 @@ class PlayQueueAdapter(
         val item = items[position]
         val current = item.index == firstIndex
         holder.name.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp)
-        holder.name.text = if (item.name.isNotEmpty()) item.name else "歌曲 #${item.index}"
+        holder.name.text = item.name.trim().ifEmpty { "歌曲 #${item.index + 1}" }
+        holder.name.visibility = View.VISIBLE
+        holder.name.alpha = 1f
         holder.name.isSelected = current
         val ink = if (current) selectedInk else this.ink
         holder.name.setTextColor(ink)

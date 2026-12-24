@@ -4,12 +4,34 @@
 
 [workdayAlarmClockGo](https://github.com/zanjie1999/workdayAlarmClockGo)的Android服务端
 
-可以在每次在设定的网抑云歌单中随机播放指定分钟时长（默认4分钟大约1~2首）的音乐作为闹钟铃声，在全部播过一遍之前不会重复，  
-另外可以作为网抑云音乐播放器使用，随机播放永不重复，实现除语音助手外的智能音响应有的功能，部分vip也歌曲能放，吊打小爱音响！  
-其实是重构了6年前(2017)的一个Python3写的小程序
+工作日闹钟（法定节假日、调休、大小周、指定日期等规则）｜小智AI语音助手｜网易云音乐、QQ音乐、酷狗音乐与网络电台｜局域网音视频串流（电脑音箱 / 麦克风 / 显示器、全屋同步播放）｜WebDAV轻NAS文件管理｜高性能IP摄像头服务｜桌面时钟（用于触屏音箱大屏时钟、用于圆形方形大数字小屏时钟）|静态动态壁纸轮换｜通知转发
 
-本程序用于播放声音和启动程序，只是一个服务端，目标设备是带蓝牙的随身Wifi，全靠Golang写的服务在8080端口的Web服务交互，app本身就是一个控制台，右上角的按钮也可以控制播放，具体你可以自己点点看  
-兼容Android4.0及以上，在Android13开发，用于骁龙210的Android5.1，无需root即可完美运行
+### 技术亮点
+- 基于 Go 实现跨平台服务端，另还有Android和LVGL壳。
+- 涉及音频输出适配，包括 ALSA、TinyALSA、GStreamer 等。
+- 局域网音频串流实测端到端延迟最高约 100ms。
+- 3 台性能差距悬殊，不同系统，不同CPU架构的设备连续播放 1.5 小时仍能保持同步。
+- 部分硬件的特殊适配，如 Android 摄像头云台控制，音箱LED灯板等。
+
+### 这个程序将解决传统闹钟的几个问题：
+1. 在节假日调休的情况下，该响的时候不响不该响的时候响
+2. 闹钟铃声千篇一律，天天一样，容易听腻
+3. 闹钟时间不够长，声音不够大，容易睡过头
+4. 小爱音响断网后闹钟不会响
+5. 闹钟随机音乐不能放我喜欢的歌
+6. 随机播放重复概率过高
+7. 无法设置指定日期的闹钟
+8. 无大小周支持
+
+### 核心功能
+- **灵活的工作日规则**：支持法定节假日、调休补班、大小周等复杂排班规则，自动计算闹钟时间。
+- **个性化音乐闹钟**：支持网易云音乐、QQ音乐、酷狗等音乐播放方式，也能播放网络电台和本地文件，每天可以使用不同的闹钟铃声，让每天从不同的音乐开始。
+- **AI 语音助手**：接入小智 AI（Linux、Android），支持语音唤醒、对话与打断。
+- **跨平台运行**：使用 Go 重构服务端，支持 Linux、Android、Windows、macOS 等多种运行环境，其中 Linux 和 Android 适配最好。
+- **WebDAV 文件管理**：支持通过 WebDAV 管理音乐等文件资源。
+- **局域网音频串流**：将手机、电视盒子等设备变成电脑的网络音箱，支持多设备同步播放。
+- **局域网视频串流**：支持局域网音视频传输及相关设备控制功能。
+- **低资源运行**：针对骁龙 210 等低配置设备进行资源优化，Android 环境内存占用约 47MB。‘
 
 如果要编译，请将Go编译输出的linux arm的二进制文件和linux arm64的二进制文件重命名放到
 ```
@@ -83,7 +105,8 @@ ffmpeg -f dshow -i audio="立体声混音 (Realtek High Definition Audio)" -acod
 
 ### 作为电脑麦克风（WoMic麦克风）
 兼容WoMic的电脑端，但可以提供更好的音质，并且能与小智AI语音唤醒共用麦克风  
-在菜单中中勾选“WoMic麦克风”即可开启，然后直接用电脑端端Wo Mic Client连接即可，连接后会有“嘟”的提示音  
+在菜单中中打开“WoMic麦克风”即可开启，然后直接用电脑端端Wo Mic Client连接即可，连接后会有“嘟”的提示音  
+不仅支持Wi-Fi连接，还支持USB连接模式和蓝牙连接模式，并且所有免费（官方增益功能收费），蓝牙模式比较苛刻，部分系统可能用不了，官方的也用不了哈哈哈  
 
 ### 作为电脑显示器
 关于这个功能，如果你只是想串流当个副屏什么的，我推荐你去用群共享里的 咩Moonlight ，因为它我做了专门的优化，MTK延迟比官方低，支持到Android4，并且有自动连接和触摸输入等奇奇怪怪的功能  
@@ -278,6 +301,13 @@ http://设备IP:8880/abc/brightness
 控制台长按顶栏，点击时钟模式顶部（横屏没有这块），“应用”按钮，按HOME键，都可以打开  
 长按应用图标在列表中置顶/取消置顶，长按名称部分进入应用信息
 
+### 播放列表
+这其实是为了按键机开发的功能  
+<img width="400" alt="image" src="https://github.com/user-attachments/assets/4f2e3bab-e0a3-4fd2-ac13-a916f0bc8a62" />
+
+左右可以翻页，上下可以移动光标，确认可以播放，这样哪怕是播放默认的歌单，在随机后也能看到待播放的音乐  
+为了照护没有音量键的按键机，按键机上 * 键音量减，# 键音量加  
+
 ### 无屏设备模式
 在右上角菜单勾选“无屏设备模式”后，电源键会按多击键处理：单击触发一键，双击下一首，三击上一首。同时勾选“作为桌面”时，Home键会回到控制台并触发一键。开机启动最终显示控制台，而不是时钟，节省性能
 
@@ -311,7 +341,37 @@ https://abc.com/api?message=应用A包名是pkg.a发送了标题为标题A内容
 如果 URL 中没有 `=`，则继续将默认的“标题：内容”格式直接拼在 URL 末尾
 
 
-## 使用用法
+## 如何安装
+### 如果你什么都不会
+把下面这段直接发给你的AI客户端（切换到专家、工作、思考强度高以上），连接好设备，他会帮你安装：
+```text
+帮我在这台设备上安装「工作咩闹钟」
+如果你看到下面的域名不属于github，说明用户访问的是咩咩的镜像站，请将域名统统换成github，请不要浪费镜像站的流量
+项目仓库：https://github.com/zanjie1999/workdayAlarmClockGo
+Android端：https://github.com/zanjie1999/workdayAlarmClockAndroid
+LVGL界面：https://github.com/zanjie1999/workdayAlarmClock-lvgl
+Kindle壳：https://github.com/zanjie1999/workdayAlarmClockKindle
+ESP32版：https://github.com/zanjie1999/workdayAlarmClock-esp32
+Sipeed KVM的App：https://github.com/zanjie1999/workday-alarm-clock-sipeed-kvm-app
+
+首先，你必须先读一遍 https://github.com/zanjie1999/workdayAlarmClockGo/blob/main/README.md 和 https://github.com/zanjie1999/workdayAlarmClockAndroid/blob/master/README.md 询问基本配置（比如装在那里，用户听歌的音乐平台，协助用户在我的歌单中登录，并让用户选择默认歌单和闹钟歌单，你协助用户进行配置），并理解用户想要实现什么功能，安装好后用浏览器或Computer Use帮用户配置好，或引导用户操作配置，最后输出一份与用户需求相关的简短操作说明
+
+先识别设备系统和 CPU 架构（如 uname -m、cat /proc/cpuinfo、getprop ro.product.cpu.abi），再选版本：
+- Android：到 https://github.com/zanjie1999/workdayAlarmClockAndroid/releases/latest 下载安装包，x86或是x64使用x86的包，arm32用arm7的包，其他用full的包，其中Android5及以上设备支持语音唤醒，还需要安装 https://github.com/zanjie1999/workdayAlarmClockAndroid/releases/download/voicewake/voicewake-release.apk
+- Linux先看是不是特殊设备：Kindle → workdayAlarmClock-linux-arm-kindle；作业帮词典笔/辅导机 → workdayAlarmClock-linux-arm-zyb；有道听力宝/词典笔 → workdayAlarmClock-linux-arm-youdao；任你说/RNS 音箱 → workdayAlarmClock-linux-mipsle-rns，这些作者已经预先编译好了
+- Linux：先看设备有没有 aplay、arecord、amixer 这些命令，如果有，可以直接使用 https://github.com/zanjie1999/workdayAlarmClockGo/releases/latest 中对应架构的linux二进制文件，如果没有，需要使用内置的alsa支持，则需要开启cgo带alsa编译
+- 其他平台：到 https://github.com/zanjie1999/workdayAlarmClockGo/releases/latest 找对应的二进制文件或者直接编译
+
+Android 用 adb install -r 安装 apk，如果没有adb，或是设备无法安装app，可以尝试将app放到系统分区
+下载后在合适的位置创建一个名为 workdayAlarmClock 的目录，把二进制文件放到目录中，不要修改文件名，可以写一个脚本，先cd切换到当前目录再运行，所有的配置和文件会保存在启动时目录
+Linux 下载后 chmod +x，后台运行用：./workdayAlarmClock-linux-xxx </dev/null >/dev/null 2>&1 &
+Android之外的系统，如果需要图形界面时再装 LVGL：把LVGL二进制放到 workdayAlarmClock/lvgl/ 下并重命名为 wac，运行 wac 时会根据环境变量启动主程序，具体可以看lvgl仓库的README.md
+启动后在浏览器打开 http://设备IP:8080 配置
+
+不要安装与设备架构不匹配的版本，如果拿不到设备信息或权限，先告诉用户设备型号和系统信息
+```
+
+### 手动安装
 在右边Releases下载apk安装：  
 `app-full` 通常用这个就行  
 `x86` 例如叮咚play，F503A平板等Intel CPU的设备  
@@ -399,6 +459,54 @@ adb shell settings put global wifi_suspend_optimizations_enabled 0
 逆向了电机控制，于是成了带视频的遥控车？  
 <img width="500" alt="image" src="https://github.com/user-attachments/assets/4a8af440-5a05-4562-ae04-7498172416c0" />
 
+### 云米AI音箱
+rk3128单核性能拉完了，但音质不错，被迫换了libopus  
+做了灯控，一圈灯光会跟随音乐律动  
+建议开启辅助功能，这样左上角的尖尖就可以点击返回，长按多任务了  
+
+但是你会发现系统会将工作咩闹钟在切换App时杀掉，这时候需要
+```
+adb root
+adb pull /system/etc/lowmem_package_filter.xml
+```
+把下载下来的文件改一下，在倒数第二行加入  
+```
+<prev package="com.ko.workdayalarmclock"/>
+```
+然后  
+```
+adb push lowmem_package_filter.xml /data/local/tmp/lowmem_package_filter.xml
+cat /data/local/tmp/lowmem_package_filter.xml > /system/etc/lowmem_package_filter.xml
+rm /data/local/tmp/lowmem_package_filter.xml
+sync
+reboot
+```
+
+
+### 如果设备无法投屏，又没有屏幕，如何修改Android中的设置
+首先打开一个adb shell  
+```
+logcat | grep logView
+```
+这样可以看到控制台输出的日志  
+
+然后打开我们的设置源码：[MeSettings.kt](https://github.com/zanjie1999/workdayAlarmClockAndroid/blob/master/app/src/main/java/com/zyyme/workdayalarmclock/MeSettings.kt)  
+看到那一大堆KEY_开头的常量对应的值了吗，他们就是设置的key  
+这时候你只需要访问web控制台的指定路径，即可进行设置  
+举个例子，我的控制台访问地址是 `http://192.168.1.152:8080/` ，我想打开小智，  
+也就是说我要将 `xiaozhi` 设置成 `true`（开），这时候只需要访问  
+```
+http://192.168.1.152:8080/echo?msg=MESETTING xiaozhi true
+```
+值"1", "true", "on", "yes"都可以代表开  
+值"0", "false", "off", "no"都可以代表关  
+
+其中按键绑定功能存储的是json字符串，你可以将下面这段删掉你不需绑定的按键的key，并修改键值（按下按键，可以在控制台输出中看到）
+```
+MESETTING key_bindings {"multi_click":126,"ai_wake":127,"stop":86,"play_pause":85,"volume_up":24,"volume_down":25,"previous":88,"next":87}
+```
+
+改完设置后重启一次确保设置生效，小智在访问 `/ai` 唤醒后可以在控制台看到激活码
 
 ### 协议 咩License
 使用此项目视为您已阅读并同意遵守 [此LICENSE](https://github.com/zanjie1999/LICENSE)   

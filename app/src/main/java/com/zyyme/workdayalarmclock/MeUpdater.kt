@@ -26,9 +26,9 @@ import java.util.Locale
  * 进度全部输出到控制台(logView)
  */
 object MeUpdater {
-    /** 应用与语音唤醒插件的更新源都指向本仓库分叉（插件 release tag 固定为 voicewake） */
+    /** 应用更新走本仓库分叉；语音唤醒插件本仓库没有 release，始终从上游获取（tag=voicewake） */
     private const val APP_REPO = "KoCleo/workdayAlarmClockAndroid-MaterialYou"
-    private const val PLUGIN_REPO = APP_REPO
+    private const val PLUGIN_REPO = "zanjie1999/workdayAlarmClockAndroid"
     private const val APP_REPO_URL = "https://github.com/$APP_REPO"
     private const val LATEST_RELEASE_API = "https://api.github.com/repos/$APP_REPO/releases/latest"
     internal const val AUTO_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
@@ -45,7 +45,7 @@ object MeUpdater {
     private const val PLUGIN_RELEASE_TAG = "voicewake"
     private const val PLUGIN_RELEASE_API =
         "https://api.github.com/repos/$PLUGIN_REPO/releases/tags/$PLUGIN_RELEASE_TAG"
-    private const val PLUGIN_APK_FALLBACK_NAME = "voicewake.apk"
+    private const val PLUGIN_APK_FALLBACK_NAME = "voicewake-release.apk"
     // 加速下载，拼在完整的 github 地址前面
     private const val ACCELERATE_PREFIX = "https://gh-proxy.com/"
     // 下载用浏览器的UA，部分镜像会按UA分流

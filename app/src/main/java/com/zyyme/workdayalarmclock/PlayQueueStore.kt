@@ -48,6 +48,9 @@ object PlayQueueStore {
     var loading = false
         private set
 
+    @Volatile
+    private var loadMorePending = false
+
     /** 列表是否正显示（决定要不要请求/刷新） */
     @Volatile
     var active = false
@@ -75,6 +78,7 @@ object PlayQueueStore {
     fun setActive(open: Boolean) {
         if (active == open) return
         active = open
+        if (!open) loadMorePending = false
         mainHandler.removeCallbacks(refreshRunnable)
         if (open) {
             requestRefreshNow()
@@ -98,9 +102,18 @@ object PlayQueueStore {
 
     /** 滚到底 / 行数不够时补一页 15 条 */
     fun loadMore() {
-        if (!active || loading) return
+        if (!active) return
+        if (loading) {
+            // A fast swipe can reach the end while the previous page is still arriving.
+            // Remember that request and issue it after QEND instead of dropping the gesture.
+            loadMorePending = true
+            return
+        }
         val last = synchronized(this) { if (itemsByIndex.isEmpty()) -1 else itemsByIndex.lastKey() }
-        if (last >= 0 && last + 1 >= total) return
+        if (last >= 0 && last + 1 >= total) {
+            loadMorePending = false
+            return
+        }
         val start = if (last >= 0) last + 1 else first
         sendList(rev, start)
     }
@@ -130,9 +143,22 @@ object PlayQueueStore {
         mainHandler.post { applyLine(line) }
     }
 
+    private fun parseQueueItem(line: String): PlayQueueItem? {
+        // The Go side separates the index and title with whitespace. Accept spaces, tabs,
+        // and a trailing CR so a title is not silently lost when the pipe changes line endings.
+        val rest = line.removePrefix("QITEM").trimStart()
+        if (rest.isEmpty()) return null
+        val separator = rest.indexOfFirst { it.isWhitespace() }
+        val indexText = if (separator < 0) rest else rest.substring(0, separator)
+        val index = indexText.toIntOrNull() ?: return null
+        val name = if (separator < 0) "" else rest.substring(separator).trim()
+        return PlayQueueItem(index, name)
+    }
+
     private fun applyLine(line: String) {
-        if (line.startsWith("QLIST ")) {
-            val parts = line.split(Regex("\\s+"))
+        val normalizedLine = line.trimStart().trimEnd('\r')
+        if (normalizedLine.startsWith("QLIST ")) {
+            val parts = normalizedLine.split(Regex("\\s+"))
             val newRev = parts.getOrNull(1)?.toIntOrNull() ?: return
             val newFirst = parts.getOrNull(2)?.toIntOrNull() ?: return
             val newTotal = parts.getOrNull(3)?.toIntOrNull() ?: return
@@ -145,22 +171,27 @@ object PlayQueueStore {
                 total = newTotal
                 pruneLocked()
             }
-        } else if (line.startsWith("QITEM ")) {
-            val rest = line.substring(6)
-            val sp = rest.indexOf(' ')
-            val idx = (if (sp >= 0) rest.substring(0, sp) else rest).trim().toIntOrNull() ?: return
-            val name = if (sp >= 0) rest.substring(sp + 1) else ""
+        } else if (normalizedLine.startsWith("QITEM")) {
+            val incoming = parseQueueItem(normalizedLine) ?: return
             synchronized(this) {
-                if (idx >= first) itemsByIndex[idx] = PlayQueueItem(idx, name)
+                if (incoming.index >= first) {
+                    // Name resolution can finish after the row itself arrives. Never replace a
+                    // known title with a transient empty response during a refresh or page load.
+                    val previous = itemsByIndex[incoming.index]
+                    val name = incoming.name.ifEmpty { previous?.name.orEmpty() }
+                    itemsByIndex[incoming.index] = incoming.copy(name = name)
+                }
             }
-        } else if (line.startsWith("QEND")) {
+        } else if (normalizedLine.startsWith("QEND")) {
             mainHandler.removeCallbacks(requestTimeout)
             loading = false
             unavailable = false
+            val pending = loadMorePending
+            loadMorePending = false
             notifyChanged()
-            ensureEnoughRows()
-        } else if (line.startsWith("QJUMP ")) {
-            val parts = line.split(Regex("\\s+"))
+            if (pending) loadMore() else ensureEnoughRows()
+        } else if (normalizedLine.startsWith("QJUMP ")) {
+            val parts = normalizedLine.split(Regex("\\s+"))
             if (parts.size < 5) return
             val ok = parts[1] == "OK"
             val newRev = parts[2].toIntOrNull() ?: return

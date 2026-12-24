@@ -967,9 +967,16 @@ class MeService : Service() {
             MeSettings.setWomicMicEnabled(this, false)
             print2LogView("麦克风权限未授权，WoMic麦克风未启动")
         }
+        val micEnabled = MeSettings.isWomicMicEnabled(this)
+        // 蓝牙连接服务是WoMic麦克风的蓝牙功能开关，只在总开关打开时生效
+        val bluetoothEnabled = micEnabled && MeSettings.isWomicBluetoothEnabled(this)
         updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
-        if (MeSettings.isWomicMicEnabled(this)) {
-            WomicMicServer.start(applicationContext, WomicMicServer.DEFAULT_PORT) { message ->
+        if (micEnabled) {
+            WomicMicServer.start(
+                applicationContext,
+                WomicMicServer.DEFAULT_PORT,
+                bluetooth = bluetoothEnabled
+            ) { message ->
                 print2LogView(message)
             }
         } else {
@@ -1022,8 +1029,14 @@ class MeService : Service() {
         override fun screenTap(index: Int): String =
             accessibleUi()?.tapNode(index) ?: ME_ACCESSIBILITY_OFF
 
+        override fun screenInput(index: Int, text: String): String =
+            accessibleUi()?.inputText(index, text) ?: ME_ACCESSIBILITY_OFF
+
         override fun screenScroll(index: Int, forward: Boolean): String =
             accessibleUi()?.scrollNode(index, forward) ?: ME_ACCESSIBILITY_OFF
+
+        override fun screenSlide(index: Int, percent: Int): String =
+            accessibleUi()?.setProgress(index, percent) ?: ME_ACCESSIBILITY_OFF
 
         override fun screenKey(name: String): String =
             accessibleUi()?.performGlobalKey(name) ?: ME_ACCESSIBILITY_OFF
@@ -1835,10 +1848,11 @@ class MeService : Service() {
     fun checkAction(s: String?, fromPipe: Boolean) {
         if (s != null) {
             // 待播放列表的拉取回复：只给 PlayQueueStore，不走下面别的逻辑
-            if (fromPipe && (s.startsWith("QLIST ") || s.startsWith("QITEM ") || s.startsWith("QEND") ||
-                s.startsWith("QJUMP "))
+            val queueLine = s.trimStart()
+            if (fromPipe && (queueLine.startsWith("QLIST ") || queueLine.startsWith("QITEM") || queueLine.startsWith("QEND") ||
+                queueLine.startsWith("QJUMP "))
             ) {
-                PlayQueueStore.onLine(s)
+                PlayQueueStore.onLine(queueLine)
                 return
             }
             if (fromPipe) {
@@ -3040,7 +3054,7 @@ class MeService : Service() {
                     "qq" -> LyricTimeline.fromLrc(fetchQqLyric(song.id))
                     "kugou" -> LyricTimeline.fromLrc(fetchKugouLyric(song.id))
                     else -> {
-                        val json = JSONObject(httpGetText("http://music.163.com/api/song/lyric?lv=-1&tv=-1&id=${song.id}"))
+                        val json = JSONObject(httpGetText("https://music.163.com/api/song/lyric?lv=-1&tv=-1&id=${song.id}"))
                         val code = json.optInt("code", HttpURLConnection.HTTP_OK)
                         if (code == 429 || code in 500..599) throw IOException("Lyrics API $code")
                         if (json.optBoolean("pureMusic")) LyricTimeline.EMPTY else LyricTimeline.fromLrc(
@@ -3107,6 +3121,7 @@ class MeService : Service() {
             text
         }
     }
+
 
     private fun fetchQqLyric(songId: String): String {
         val mid = URLEncoder.encode(songId, "UTF-8")

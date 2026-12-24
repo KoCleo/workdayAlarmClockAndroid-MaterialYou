@@ -1,9 +1,11 @@
 package com.zyyme.workdayalarmclock
 
 import android.view.LayoutInflater
+import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import androidx.core.content.ContextCompat
 
 /** 独立播放列表页的适配器：每行可聚焦，方便按键机上下浏览、确认键切歌 */
 class PlayListAdapter(
@@ -37,8 +39,14 @@ class PlayListAdapter(
     override fun onBindViewHolder(holder: Holder, position: Int) {
         val item = items[position]
         val current = item.index == firstIndex
-        holder.name.text = if (item.name.isNotEmpty()) item.name else "歌曲 #${item.index}"
+        holder.name.text = item.name.trim().ifEmpty { "歌曲 #${item.index + 1}" }
+        holder.name.visibility = View.VISIBLE
+        holder.name.alpha = 1f
         holder.name.isSelected = current
+        holder.name.setTextColor(ContextCompat.getColor(
+            holder.name.context,
+            if (current) R.color.playlist_row_text_current else R.color.playlist_row_text_normal
+        ))
         holder.name.paint.isFakeBoldText = current
         holder.name.setOnClickListener { onClick(item) }
     }
