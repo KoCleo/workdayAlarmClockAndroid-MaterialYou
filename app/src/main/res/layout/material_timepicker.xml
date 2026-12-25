@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    基于 Material Components 1.7.0 的竖屏 material_timepicker.xml 调整：
+    上下排列的小时/分钟显示比默认的横向显示更高，因此缩小时钟表盘上方间距，
+    让 480dp 左右的方屏/小屏也能完整显示取消、确定按钮。
+-->
+<merge xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/material_timepicker_container"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content">
+
+    <include
+        android:id="@+id/material_clock_display"
+        layout="@layout/material_clock_display" />
+
+    <include
+        android:id="@+id/material_clock_period_toggle"
+        layout="@layout/material_clock_period_toggle" />
+
+    <com.google.android.material.timepicker.ClockFaceView
+        android:id="@+id/material_clock_face"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:layout_gravity="center"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/material_clock_display" />
+
+</merge>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 小屏/方屏的 MaterialTimePicker：缩小表盘并取消按屏宽高自动放大，给上下排列的
+         小时/分钟显示和底部按钮留出空间。较高的屏幕在 values-h520dp 中恢复标准尺寸。 -->
+    <dimen name="material_clock_size">140dp</dimen>
+    <dimen name="material_time_picker_minimum_screen_height">0dp</dimen>
+    <dimen name="material_time_picker_minimum_screen_width">0dp</dimen>
+</resources>

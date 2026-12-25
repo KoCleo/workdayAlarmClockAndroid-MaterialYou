@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 常规高度与横屏设备沿用 MaterialTimePicker 的标准表盘尺寸。 -->
+    <dimen name="material_clock_size">256dp</dimen>
+    <dimen name="material_time_picker_minimum_screen_height">560dp</dimen>
+    <dimen name="material_time_picker_minimum_screen_width">340dp</dimen>
+</resources>

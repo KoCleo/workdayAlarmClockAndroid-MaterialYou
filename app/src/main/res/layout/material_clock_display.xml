@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    基于 Material Components 1.7.0 的 material_clock_display.xml 调整：
+    小时和分钟由横向排列改为上下排列，在窄屏/方屏上不必再为一行时间显示
+    预留横向空间。控件 id、类型与 MaterialTimePicker 预期保持一致。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/material_clock_display"
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginTop="8dp"
+    android:layoutDirection="ltr"
+    android:orientation="vertical"
+    android:gravity="center_horizontal"
+    android:baselineAligned="false"
+    app:layout_constraintTop_toTopOf="parent"
+    app:layout_constraintLeft_toLeftOf="parent"
+    app:layout_constraintRight_toRightOf="parent"
+    tools:ignore="UnusedAttribute">
+
+    <com.google.android.material.chip.Chip
+        android:id="@+id/material_hour_tv"
+        style="?attr/chipStyle"
+        android:layout_width="88dp"
+        android:layout_height="56dp"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textSize="40sp" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="16dp"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:text=":"
+        android:textSize="18sp"
+        android:textColor="?attr/colorOnSurfaceVariant"
+        android:importantForAccessibility="no" />
+
+    <com.google.android.material.chip.Chip
+        android:id="@+id/material_minute_tv"
+        style="?attr/chipStyle"
+        android:layout_width="88dp"
+        android:layout_height="56dp"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:textSize="40sp" />
+
+</LinearLayout>
