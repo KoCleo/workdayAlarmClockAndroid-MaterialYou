@@ -2572,6 +2572,7 @@ class MeService : Service() {
         onPlay()
         startPlaybackCheckpoint()
         ysSetLedsValue(MeYsLed.EMPTY)
+        MeViomiLed.off()
         // 播放器一出声，小智这轮就收场：聆听中直接关，正在播报的说完再关
         XiaozhiAssistant.onMediaPlaybackStarted()
     }
@@ -3292,6 +3293,7 @@ class MeService : Service() {
             meMediaPlaybackManager?.updateMediaMetadata(0, null, null, null)
             meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_CONNECTING, 0)
             ysSetLedsValue(MeYsLed.EMPTY)
+            MeViomiLed.off()
         }
     }
 

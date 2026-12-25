@@ -521,6 +521,7 @@ internal class ClockPlayerOverlay(
             icon.enlargeTransportGlyph(when {
                 topAction -> 11
                 isPlay -> 7
+                id == R.id.btn_prev || id == R.id.btn_next -> if (largeScreen) 14 else 10
                 else -> 8
             })
         }
