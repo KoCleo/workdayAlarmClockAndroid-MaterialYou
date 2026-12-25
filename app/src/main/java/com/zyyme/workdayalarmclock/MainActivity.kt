@@ -740,7 +740,7 @@ class MainActivity : ScreenShapeActivity() {
                 checked = MeSettings.isWomicMicEnabled(this)),
             MaterialMenuEntry(TOGGLE_CAMERA_SERVER, network, "IP 摄像头", checked = cameraEnabled),
             MaterialMenuEntry(EDIT_CAMERA_PASSWORD, network, "IP 摄像头密码", enabled = cameraEnabled),
-            MaterialMenuEntry(CONFIG_CAMERA_AUTO_BRIGHTNESS, network, "定时息屏和定时亮屏",
+            MaterialMenuEntry(CONFIG_CAMERA_AUTO_BRIGHTNESS, network, "自动亮度与息屏",
                 detail = "使用摄像头采集环境光并自动调整亮度，可设置定时亮屏/熄屏。"),
             MaterialMenuEntry(CONFIG_XIAOZHI, network, "小智 AI", detail = if (MeSettings.xiaozhiEnabled) "已开启" else "已关闭"),
         )
