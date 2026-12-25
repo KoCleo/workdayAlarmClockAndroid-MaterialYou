@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 横屏上下排列时间时使用的横向冒号（两个横向排列的圆点）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7,12 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0 M13,12 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+</vector>

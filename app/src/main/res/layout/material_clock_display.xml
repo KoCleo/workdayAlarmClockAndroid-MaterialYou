@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     基于 Material Components 1.7.0 的 material_clock_display.xml 调整：
-    小时和分钟由横向排列改为上下排列，在窄屏/方屏上不必再为一行时间显示
-    预留横向空间。控件 id、类型与 MaterialTimePicker 预期保持一致。
+    竖屏（以及物理方屏）：小时在左、分钟在右，普通纵向冒号；
+    横屏：小时在上、分钟在下，横向冒号。
+    控件 id、类型与 MaterialTimePicker 预期保持一致。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<com.zyyme.workdayalarmclock.TimeDisplayLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/material_clock_display"
@@ -12,8 +14,8 @@
     android:layout_height="wrap_content"
     android:layout_marginTop="8dp"
     android:layoutDirection="ltr"
-    android:orientation="vertical"
-    android:gravity="center_horizontal"
+    android:orientation="horizontal"
+    android:gravity="center_vertical"
     android:baselineAligned="false"
     app:layout_constraintTop_toTopOf="parent"
     app:layout_constraintLeft_toLeftOf="parent"
@@ -30,14 +32,25 @@
         android:textSize="40sp" />
 
     <TextView
-        android:layout_width="match_parent"
-        android:layout_height="16dp"
+        android:id="@+id/time_colon_vertical"
+        android:layout_width="24dp"
+        android:layout_height="56dp"
         android:gravity="center"
         android:includeFontPadding="false"
         android:text=":"
-        android:textSize="18sp"
+        android:textSize="30sp"
         android:textColor="?attr/colorOnSurfaceVariant"
         android:importantForAccessibility="no" />
+
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/time_colon_horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="16dp"
+        android:scaleType="centerInside"
+        android:visibility="gone"
+        android:importantForAccessibility="no"
+        app:srcCompat="@drawable/ic_time_colon_horizontal"
+        app:tint="?attr/colorOnSurfaceVariant" />
 
     <com.google.android.material.chip.Chip
         android:id="@+id/material_minute_tv"
@@ -48,4 +61,4 @@
         android:includeFontPadding="false"
         android:textSize="40sp" />
 
-</LinearLayout>
+</com.zyyme.workdayalarmclock.TimeDisplayLayout>
