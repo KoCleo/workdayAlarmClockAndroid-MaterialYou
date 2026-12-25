@@ -157,6 +157,7 @@ class MeService : Service() {
         val logBuilder = StringBuilder()
         var logStartOffset = 0L
             private set
+        private val logUiNotifyPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
         const val ACTION_PLAY = "com.zyyme.workdayalarmclock.ACTION_PLAY"
         const val ACTION_NEXT = "com.zyyme.workdayalarmclock.ACTION_NEXT"
@@ -1820,25 +1821,39 @@ class MeService : Service() {
         Log.d("logView", s)
         synchronized(logBuilder) {
             logBuilder.append(s).append('\n')
-            // 检查长度并截断
+            // 超过上限时不要每来一条日志就从头部裁掉一行：那会让屏幕上的日志每次刷新
+            // 都整体前移，TextView 只能整段重新排版。一次多回收一些，留下约 4000 字符，
+            // 之后较长一段时间的日志都只是尾部追加，可以用增量排版，低端单核设备也不会频频卡顿。
             val maxLogLength = 10000
+            val keepAfterTrim = 4000
             if (logBuilder.length > maxLogLength) {
-                // 找到第一个换行符的位置，从那里开始截断
-                val firstNewLine = logBuilder.indexOf("\n", logBuilder.length - maxLogLength)
-                if (firstNewLine != -1) {
-                    logStartOffset += firstNewLine + 1
-                    logBuilder.delete(0, firstNewLine + 1) // +1 是\n
-                } else {
-                    // 如果没有找到换行符，直接截断到最大长度
-                    logStartOffset += logBuilder.length - maxLogLength
-                    logBuilder.delete(0, logBuilder.length - maxLogLength)
+                val cutTarget = (logBuilder.length - keepAfterTrim).coerceAtLeast(0)
+                val lineStart = logBuilder.lastIndexOf("\n", cutTarget)
+                val cut = if (lineStart >= 0) lineStart + 1 else 0
+                if (cut > 0) {
+                    logStartOffset += cut
+                    logBuilder.delete(0, cut)
+                }
+                // 单条日志本身异常长时仍保证内存/排版上限，只保留尾部。
+                if (logBuilder.length > maxLogLength) {
+                    val extra = logBuilder.length - maxLogLength
+                    logStartOffset += extra
+                    logBuilder.delete(0, extra)
                 }
             }
         }
         // checkAction() can be called by UDP/shell worker threads. View updates
         // must always be dispatched to the thread that created the hierarchy.
-        mainHandler.post {
-            MainActivity.me?.show2LogView()
+        // 表盘在前台时 MainActivity 已经不可见，不要为每条日志都往主线程塞一个任务；
+        // 回到控制台时 onResume 会调用 show2LogView() 补上最新日志。可见时也合并通知，
+        // 避免日志突发时把主线程消息队列塞满。
+        if (MainActivity.me?.isActivityVisible == true &&
+            logUiNotifyPending.compareAndSet(false, true)
+        ) {
+            mainHandler.post {
+                logUiNotifyPending.set(false)
+                MainActivity.me?.show2LogView()
+            }
         }
     }
 

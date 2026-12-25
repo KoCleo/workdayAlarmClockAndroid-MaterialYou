@@ -101,7 +101,7 @@ class MainActivity : ScreenShapeActivity() {
         private const val REQUEST_XIAOZHI_CAMERA_PERMISSION = 105
         private const val REQUEST_WOMIC_MIC_PERMISSION = 106
         private const val REQUEST_WOMIC_BLUETOOTH_PERMISSION = 107
-        private const val LOG_REFRESH_DELAY_MILLIS = 250L
+        private const val LOG_REFRESH_DELAY_MILLIS = 500L
         private const val DPAD_CENTER_LONG_PRESS_DELAY_MS = 900L
         fun returnToConsole(clock: android.app.Activity) {
             // Reuse the console underneath the clock. Boot and launcher shortcuts may start a clock alone.
@@ -118,7 +118,7 @@ class MainActivity : ScreenShapeActivity() {
 
     var mediaSessionCompat: MediaSessionCompat? = null
     var mediaComponentName: ComponentName? = null
-    var isActivityVisible = false
+    @Volatile var isActivityVisible = false
     @Volatile var isActivityStarted = false
 
     private val mainHandler = Handler(Looper.getMainLooper())
