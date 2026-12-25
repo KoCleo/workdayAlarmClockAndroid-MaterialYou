@@ -1264,32 +1264,17 @@ class MainActivity : ScreenShapeActivity() {
                     }
                 }
                 picker.show(supportFragmentManager, tag)
+                supportFragmentManager.executePendingTransactions()
+                picker.dialog?.findViewById<View>(R.id.workday_timepicker_clear_button)?.setOnClickListener {
+                    input.setText("")
+                    picker.dismiss()
+                }
             }
         }
         bindTimePicker(timerOnInput)
         bindTimePicker(timerOffInput)
         addNumberField("定时亮屏", timerOnInput)
         addNumberField("定时熄屏", timerOffInput)
-        fun timerClearButton(text: String, input: EditText) = TextView(this).apply {
-            this.text = text
-            TextViewCompat.setTextAppearance(this, com.google.android.material.R.style.TextAppearance_Material3_LabelMedium)
-            setTextColor(colorRole(com.google.android.material.R.attr.colorPrimary))
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            minimumHeight = dp(36)
-            gravity = Gravity.CENTER
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { input.setText("") }
-        }
-        val timerClearRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            addView(timerClearButton("清除定时亮屏", timerOnInput))
-            addView(timerClearButton("清除定时熄屏", timerOffInput))
-        }
-        container.addView(timerClearRow, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT))
         val brightnessStatus = TextView(this).apply {
             applyDialogBodyTextSize()
             setTextColor(colorRole(com.google.android.material.R.attr.colorOnSurfaceVariant))
