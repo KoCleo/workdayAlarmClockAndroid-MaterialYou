@@ -2,6 +2,7 @@
 
 import android.content.Context
 import androidx.annotation.ColorInt
+import com.google.android.material.R.attr
 
 internal object FaceOptions {
     const val FORMAT = "24_hour"
@@ -18,7 +19,7 @@ internal object FaceOptions {
     const val OLED = "oled"
 
     fun paletteNames(style: ClockStyle) = if (style == ClockStyle.DYNAMIC)
-        arrayOf("冰川蓝", "薄荷绿", "日落橙", "薰衣草紫") else arrayOf("森林绿", "暖沙色", "浅雾蓝", "深夜灰")
+        arrayOf("冰川蓝", "森林绿", "日落橙", "薰衣草紫") else arrayOf("森林绿", "暖沙色", "浅雾蓝", "深夜灰")
     val oledNames = arrayOf("关闭", "渐变换色", "彩色光点")
 
     fun key(style: ClockStyle, option: String) = "face_${style.name.lowercase()}_$option"
@@ -30,13 +31,22 @@ internal object FaceOptions {
         MeSettings.getInt(context, key(style, option), 0)
 
     fun palette(context: Context, style: ClockStyle): Palette {
-        val options = if (style == ClockStyle.DYNAMIC) dynamicPalettes else palettes
-        return options.getOrElse(choice(context, style, PALETTE)) { options.first() }
+        val index = choice(context, style, PALETTE)
+        if (style != ClockStyle.DYNAMIC) return palettes.getOrElse(index) { palettes.first() }
+        return when (index) {
+            // Keep the former mint slot so existing selections follow the Material green theme.
+            1 -> Palette(context.colorRole(attr.colorSurface), context.smallClockPanelColor(),
+                context.colorRole(attr.colorOnSurface), context.colorRole(attr.colorOnSurfaceVariant),
+                context.smallClockAccent())
+            2 -> dynamicPalette(0xFFFFA262.toInt())
+            3 -> dynamicPalette(0xFFBA99FF.toInt())
+            else -> dynamicPalette(0xFF65A0E6.toInt())
+        }
     }
 
-    private val dynamicPalettes = listOf(0xFF65A0E6, 0xFF63DABB, 0xFFFFA262, 0xFFBA99FF).map {
-        Palette(0xFF000000.toInt(), 0xFF19212C.toInt(), 0xFFF1F6FF.toInt(), 0xFFC0CCDC.toInt(), it.toInt())
-    }
+    private fun dynamicPalette(@ColorInt accent: Int) = Palette(
+        0xFF000000.toInt(), 0xFF19212C.toInt(), 0xFFF1F6FF.toInt(), 0xFFC0CCDC.toInt(), accent
+    )
 
     data class Palette(@ColorInt val surface: Int, @ColorInt val card: Int, @ColorInt val ink: Int,
         @ColorInt val muted: Int, @ColorInt val accent: Int)

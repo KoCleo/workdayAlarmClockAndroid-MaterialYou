@@ -44,6 +44,11 @@ internal fun Context.tonalSurface(amount: Float): Int = ColorUtils.blendARGB(
     colorRole(com.google.android.material.R.attr.colorPrimary), amount
 )
 
+internal fun Context.smallClockPanelColor(): Int = ColorUtils.blendARGB(
+    colorRole(com.google.android.material.R.attr.colorSurface),
+    colorRole(com.google.android.material.R.attr.colorSurfaceVariant), .32f
+)
+
 internal fun Context.smallClockAccent(): Int = ColorUtils.blendARGB(
     colorRole(com.google.android.material.R.attr.colorPrimary),
     colorRole(com.google.android.material.R.attr.colorSecondary), .55f

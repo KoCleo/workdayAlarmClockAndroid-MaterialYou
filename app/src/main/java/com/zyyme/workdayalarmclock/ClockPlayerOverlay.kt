@@ -470,9 +470,7 @@ internal class ClockPlayerOverlay(
 
     private fun applyColors() {
         val palette = facePalette
-        val panelColor = palette?.card ?: ColorUtils.blendARGB(
-            host.colorRole(attr.colorSurface), host.colorRole(attr.colorSurfaceVariant), .32f
-        )
+        val panelColor = palette?.card ?: host.smallClockPanelColor()
         val buttonColor = palette?.accent ?: host.smallClockAccent()
         val songColor = palette?.ink ?: host.colorRole(attr.colorOnSurface)
         val timeColor = palette?.muted ?: host.colorRole(attr.colorOnSurfaceVariant)
