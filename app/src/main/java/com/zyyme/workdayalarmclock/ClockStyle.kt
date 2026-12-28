@@ -20,7 +20,7 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.radiobutton.MaterialRadioButton
 
 internal enum class ClockStyle(val label: String) {
-    FOREST("Material 绿荫"), DESK("大屏四宫格"), FLIP("翻页"), ANALOG("钟表"), DYNAMIC("灵动数字");
+    FOREST("Material 绿荫"), DYNAMIC("灵动数字"), DESK("大屏四宫格"), FLIP("翻页"), ANALOG("钟表");
 
     val isExtraFace get() = this == FLIP || this == ANALOG || this == DYNAMIC
 
