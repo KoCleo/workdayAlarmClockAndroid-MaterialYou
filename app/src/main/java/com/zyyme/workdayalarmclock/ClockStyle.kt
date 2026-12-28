@@ -114,7 +114,9 @@ internal fun showClockStylePicker(host: Context, onSelected: (ClockStyle) -> Uni
             ?: host.dp(host.resources.configuration.screenHeightDp)
         val titleHeight = host.dp(38)
         val actionHeight = host.dp(42)
-        val contentHeight = minOf(host.dp(182), (safeHeight - titleHeight - actionHeight - host.dp(18)).coerceAtLeast(host.dp(44)))
+        val rowsHeight = rows.paddingTop + rows.childCount * host.dp(44)
+        val available = safeHeight - titleHeight - actionHeight - host.dp(18)
+        val contentHeight = minOf(rowsHeight, available.coerceAtLeast(host.dp(44)))
         body.addView(content, LinearLayout.LayoutParams(-1, contentHeight))
         content.isVerticalScrollBarEnabled = true
         body.addView(MaterialButton(themedContext, null, androidx.appcompat.R.attr.borderlessButtonStyle).apply {

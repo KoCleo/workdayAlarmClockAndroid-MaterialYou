@@ -96,13 +96,13 @@ internal class DynamicDigits {
 
     private fun pairWidth(value: Int) = advance(value) + widths[value % 10]
 
-    fun draw(canvas: Canvas, shape: ScreenOutline, lyricsTop: Int?, hour: Int, minute: Int, accent: Int) {
+    fun draw(canvas: Canvas, shape: ScreenOutline, lyricsTop: Int?, hour: Int, minute: Int,
+             accent: Int, stacked: Boolean) {
         val bottom = minOf(shape.bottom, lyricsTop?.toFloat() ?: shape.bottom)
         val height = bottom - shape.top
         if (height <= 0f) return
         val w = pairWidth(hour)
         val m = pairWidth(minute)
-        val stacked = !shape.curved && height > shape.width * 1.12f
         val width = if (stacked) maxOf(w, m) else w + 12f + m
         val cap = if (stacked) 790f else 380f
         val center = shape.top + height / 2f
@@ -131,10 +131,7 @@ internal class DynamicDigits {
         pair(canvas, hour, if (stacked) (width - w) / 2 else 0f, 0f, dark, accent, highlight)
         pair(canvas, minute, if (stacked) (width - m) / 2 else w + 12f,
             if (stacked) 410f else 0f, dark, accent, highlight)
-        if (stacked) {
-            dot(canvas, width / 2 - 74f, 395f, topDot)
-            dot(canvas, width / 2 + 74f, 395f, bottomDot)
-        } else {
+        if (!stacked) {
             dot(canvas, w + 1.5f, 103f, topDot)
             dot(canvas, w + 7.5f, 276f, bottomDot)
         }

@@ -29,6 +29,7 @@ internal class FaceClockView(context: Context) : View(context) {
     private val clock = Calendar.getInstance()
     private val digits = Array(60) { if (it < 10) "0$it" else it.toString() }
     private val dynamicDigits by lazy { DynamicDigits() }
+    private var stackDigits = false
     private val numeralFont = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     private val captionFont = Typeface.create("sans-serif", Typeface.NORMAL)
     private var outline = ScreenOutline(ScreenMode.SQUARE, 0, 0)
@@ -72,6 +73,12 @@ internal class FaceClockView(context: Context) : View(context) {
 
     fun updateOutline(shape: ScreenOutline) {
         outline = shape
+        // Match Material 绿荫: the lyric band can resize the digits, not rotate their layout.
+        stackDigits = when (shape.mode) {
+            ScreenMode.SQUARE -> shape.height > shape.width || context.isPortraitDisplay()
+            ScreenMode.FLAT -> shape.height > shape.width * 1.15f
+            ScreenMode.ROUND -> false
+        }
         invalidate()
     }
 
@@ -122,7 +129,7 @@ internal class FaceClockView(context: Context) : View(context) {
             canvas.translate((offset * sin(phase)).toFloat(), (offset * cos(phase)).toFloat())
         }
         when (style) {
-            ClockStyle.DYNAMIC -> dynamicDigits.draw(canvas, outline, lyricBandTop, hour, minute, accent)
+            ClockStyle.DYNAMIC -> dynamicDigits.draw(canvas, outline, lyricBandTop, hour, minute, accent, stackDigits)
             ClockStyle.FLIP -> drawFlip(canvas, accent)
             ClockStyle.ANALOG -> drawDial(canvas, accent)
             else -> Unit
