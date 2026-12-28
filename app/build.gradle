@@ -5,6 +5,7 @@ plugins {
 apply plugin: 'kotlin-android'
 
 android {
+    namespace 'com.zyyme.workdayalarmclock'
     compileSdk 32
 
     defaultConfig {
@@ -12,8 +13,8 @@ android {
         minSdk 14
         multiDexEnabled true
         targetSdk 32
-        versionCode 205
-        versionName "62.06"
+        versionCode 206
+        versionName "62.07"
         // 只保留应用实际使用的语言资源，去掉 AndroidX/Material 自带的其他语言包
         resourceConfigurations += ["zh", "zh-rCN"]
 

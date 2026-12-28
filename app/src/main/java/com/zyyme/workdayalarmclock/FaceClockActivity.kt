@@ -206,7 +206,7 @@ class FaceClockActivity : CountdownActivity() {
         val hasLine = line.isNotEmpty()
         val target = if (hasLine && !playbackOverlay.isVisible) View.VISIBLE else View.INVISIBLE
         if (lyrics.visibility != target) lyrics.visibility = target
-        val reserveLyricBand = lyricsEnabled && service?.hasLyrics() == true
+        val reserveLyricBand = lyricsEnabled && service?.shouldShowLyrics() == true
         face.setLyricBandTop(if (reserveLyricBand) (lyrics.layoutParams as FrameLayout.LayoutParams).topMargin else null)
     }
 

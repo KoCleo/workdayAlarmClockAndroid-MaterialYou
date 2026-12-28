@@ -288,7 +288,7 @@ class ClockActivity : CountdownActivity() {
                     setTextIfChanged(tvDate, if (showSeconds) "${now[2]} 秒" else "")
                     tvDate.visibility = if (showSeconds && !badgeMode) View.VISIBLE else View.INVISIBLE
                 }
-                if (showLyrics && millis != null && service?.hasLyrics() == true) {
+                if (showLyrics && millis != null && service?.shouldShowLyrics() == true) {
                     timeHandler.postDelayed(this, 250)
                 } else {
                     timeHandler.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)

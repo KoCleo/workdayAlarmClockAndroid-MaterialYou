@@ -353,10 +353,20 @@ class MeService : Service() {
     private var autoBackClockRunnable: Runnable? = null
     private var startupClockReturnRunnable: Runnable? = null
     private val playbackHandler = Handler(Looper.getMainLooper())
+    private val lyricPauseVisibility = LyricPauseVisibility()
     private var playerState = PlayerState.IDLE
         set(value) {
             field = value
             playbackStateSnapshot = value
+            when (value) {
+                PlayerState.PLAYING -> lyricPauseVisibility.onPlaying()
+                PlayerState.PAUSED, PlayerState.PREPARED ->
+                    lyricPauseVisibility.onPaused(SystemClock.elapsedRealtime())
+                PlayerState.IDLE, PlayerState.PREPARING, PlayerState.ERROR ->
+                    lyricPauseVisibility.reset()
+                // BUFFERING 可能是暂停中的播放器在缓冲，保持已有暂停计时
+                PlayerState.BUFFERING -> Unit
+            }
         }
 
     /** 给其它线程看播放状态的快照（小智字幕/ducking 判断用） */
@@ -2635,6 +2645,7 @@ class MeService : Service() {
         if (!fromError) completedLyrics = replayLyrics
 
         print2LogView(if (fromError) "play重试失败，跳到下一首" else "play播放完成")
+        clearWeatherAlertAfterWeatherAudio()
         onPause()
         meMediaPlaybackManager?.updateMediaMetadata(1, null, null, null)
         meMediaPlaybackManager?.updatePlaybackState(PlaybackStateCompat.STATE_BUFFERING, 1)
@@ -3234,6 +3245,8 @@ class MeService : Service() {
 
     internal fun getCurrentLyricFrame(positionMs: Int?): LyricTimeline.Frame? {
         if (!MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) return null
+        // 暂停太久后收起歌词；恢复播放时 LyricPauseVisibility 会重新放行
+        if (lyricPauseVisibility.isHidden(SystemClock.elapsedRealtime())) return null
         // PREPARING/ERROR can temporarily interrupt position reads during a retry.
         // The position is reset along with lyric ownership for every new track.
         val resolved = positionMs?.takeIf { it >= 0 }
@@ -3245,6 +3258,24 @@ class MeService : Service() {
 
     fun hasLyrics(): Boolean =
         !lyricTimeline.isEmpty && MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
+
+    /** 时钟歌词条当前是否应该显示歌词（暂停超时后收起，直到恢复播放） */
+    fun shouldShowLyrics(): Boolean =
+        hasLyrics() && !lyricPauseVisibility.isHidden(SystemClock.elapsedRealtime())
+
+    /** 天气预报（weather.mp3）播完后，收起歌词条里残留的天气预警文字 */
+    private fun clearWeatherAlertAfterWeatherAudio() {
+        val url = lastUrl ?: return
+        val path = url.substringBefore('?').substringBefore('#').lowercase(Locale.ROOT)
+        if (!path.endsWith("weather.mp3") && !path.endsWith("weather2.mp3")) return
+        if (weatherAlText.isEmpty()) return
+        weatherAlText = ""
+        mainHandler.post {
+            ClockActivity.me?.refreshLyricsBar()
+            DeskActivity.me?.refreshLyricsBar()
+            FaceClockActivity.visible?.refreshLyricsBar()
+        }
+    }
 
     fun syncLyricsSetting() {
         if (!MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)) {
@@ -3511,6 +3542,7 @@ class MeService : Service() {
     private fun stopPlayback(resetProgress: Boolean = true) {
         runOnPlaybackThread {
             clearLyrics()
+            clearWeatherAlertAfterWeatherAudio()
             clearSyncPlay()
             playbackGeneration++
             releasePlayer()
