@@ -21,14 +21,13 @@ import android.widget.Toast
 class WebActivity : ScreenShapeActivity() {
     companion object {
         const val EXTRA_URL = "url"
-        private const val CONTROL_URL = "http://127.0.0.1:8080"
     }
 
     private lateinit var webView: WebView
     private lateinit var progressBar: ProgressBar
     private lateinit var titleView: TextView
     private lateinit var addressEdit: EditText
-    private var currentUrl = CONTROL_URL
+    private var currentUrl = MeService.consoleLocalUrl()
     private var currentTitle: String? = null
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -39,7 +38,7 @@ class WebActivity : ScreenShapeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        currentUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() } ?: CONTROL_URL
+        currentUrl = intent.getStringExtra(EXTRA_URL)?.takeIf { it.isNotBlank() } ?: MeService.consoleLocalUrl()
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN)
         setContentView(R.layout.activity_web)
 
@@ -48,6 +47,7 @@ class WebActivity : ScreenShapeActivity() {
         titleView = findViewById(R.id.tv_web_title)
         addressEdit = findViewById(R.id.et_web_address)
         webView.requestFocus()
+        showDisplayTitle()
 
         findViewById<ImageButton>(R.id.btn_web_back).setOnClickListener {
             if (webView.canGoBack()) {

@@ -31,7 +31,6 @@ import android.view.WindowManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.doOnPreDraw
 import androidx.core.widget.TextViewCompat
-import android.widget.FrameLayout
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -40,6 +39,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -59,8 +59,6 @@ import com.zyyme.workdayalarmclock.wake.WakeWordDefaults
 import com.zyyme.workdayalarmclock.xiaozhi.DoubleClickGate
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiAssistant
 import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiDeviceInfo
-import java.net.Inet4Address
-import java.net.NetworkInterface
 import java.util.concurrent.atomic.AtomicBoolean
 
 
@@ -419,6 +417,9 @@ class MainActivity : ScreenShapeActivity() {
             }
         }
         val toolbar = findViewById<Toolbar>(R.id.toolbar)
+        if (MeSettings.shouldShowVersionTip(this, "main")) {
+            Toast.makeText(this, "点击顶部进入时钟，右上角打开菜单。空播放列表可扫码访问 Web 控制台。", Toast.LENGTH_LONG).show()
+        }
         toolbar.setOnClickListener {
             val intent = MeSettings.createClockIntent(this)
             startActivity(intent)
@@ -748,7 +749,7 @@ class MainActivity : ScreenShapeActivity() {
             detail = "开启后自动检查更新。已授权 Root 或无障碍与安装权限时可自动安装。",
             checked = MeSettings.isEnabled(this, MeSettings.KEY_AUTO_UPDATE), settingKey = MeSettings.KEY_AUTO_UPDATE)
         rows += MaterialMenuEntry(MENU_CHECK_UPDATE, maintenance,
-            if (MeUpdater.hasUpdate) "立即更新" else "检查更新")
+            if (MeUpdater.hasUpdate || MeUpdater.pluginOutdated) "立即更新" else "检查更新")
         rows += MaterialMenuEntry(OPEN_HELP, maintenance, "使用教程")
         rows += MaterialMenuEntry(OPEN_DEVELOPER_OPTIONS, maintenance, "开发者选项")
         rows += MaterialMenuEntry(MENU_EXIT, maintenance, "退出${getString(R.string.app_name)}")
@@ -761,7 +762,7 @@ class MainActivity : ScreenShapeActivity() {
             MENU_EXIT -> exitApp()
             MENU_CHECK_UPDATE -> MeUpdater.checkAndUpdate(this)
             OPEN_HELP -> startActivity(Intent(this, WebActivity::class.java).apply {
-                putExtra(WebActivity.EXTRA_URL, "https://code.zyyme.com/zanjie1999/workdayAlarmClockAndroid#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D")
+                putExtra(WebActivity.EXTRA_URL, "https://code.zyyme.com/zanjie1999/workdayAlarmClockAndroid/blob/master/README.md#%E5%8A%9F%E8%83%BD%E4%BB%8B%E7%BB%8D")
             })
             OPEN_WEB -> startActivity(Intent(this, WebActivity::class.java))
             OPEN_CLOCK -> {
@@ -915,7 +916,7 @@ class MainActivity : ScreenShapeActivity() {
     private fun openAccessibilitySettings() {
         try {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            Toast.makeText(this, "请开启${getString(R.string.app_name)}辅助功能", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "请开启${getString(R.string.app_name)}辅助功能。若提示受限制，请在系统应用信息右上角菜单允许受限制的设置。", Toast.LENGTH_LONG).show()
         } catch (e: Exception) {
             try {
                 startActivity(Intent(Settings.ACTION_SETTINGS))
@@ -1035,6 +1036,21 @@ class MainActivity : ScreenShapeActivity() {
         dialog.show()
     }
 
+    private fun requestWriteSettingsPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(this)) return
+        Toast.makeText(this, "请允许修改系统设置，用于调节系统亮度", Toast.LENGTH_LONG).show()
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                    "package:$packageName".toUri()
+                )
+            )
+        } catch (_: Exception) {
+            Toast.makeText(this, "无法打开修改系统设置页面，将使用应用内亮度", Toast.LENGTH_LONG).show()
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun showCameraAutoBrightnessDialog() {
         // 摄像头自动亮度打开后会立即启动采样，因此在进入设置页时就请求摄像头权限。
@@ -1048,20 +1064,6 @@ class MainActivity : ScreenShapeActivity() {
                 REQUEST_AMBIENT_CAMERA_PERMISSION
             )
             return
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.System.canWrite(this)) {
-            Toast.makeText(this, "请允许修改系统设置，用于调节系统亮度", Toast.LENGTH_LONG).show()
-            try {
-                startActivity(
-                    Intent(
-                        Settings.ACTION_MANAGE_WRITE_SETTINGS,
-                        "package:$packageName".toUri()
-                    )
-                )
-            } catch (_: Exception) {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            }
         }
 
         fun numberInput(defaultValue: String, currentValue: String, decimal: Boolean = false): EditText {
@@ -1136,6 +1138,9 @@ class MainActivity : ScreenShapeActivity() {
             applyDialogBodyTextSize()
             text = "启用相机获取自动亮度"
             isChecked = MeSettings.isEnabled(this@MainActivity, MeSettings.KEY_CAMERA_AUTO_BRIGHTNESS)
+            setOnCheckedChangeListener { _, checked ->
+                if (checked) requestWriteSettingsPermission()
+            }
         }
         // 没有环境光传感器硬件时不显示这两项
         var lightSensorFields: Pair<EditText, EditText>? = null
@@ -2341,7 +2346,7 @@ class MainActivity : ScreenShapeActivity() {
         }
         workdayDialog(this)
             .setTitle("允许后台运行")
-            .setMessage("系统在息屏后会限制后台网络并推迟闹钟。将本应用加入电池优化白名单，闹钟和局域网访问才稳定。")
+            .setMessage("系统在息屏后会限制网络并推迟闹钟唤醒，将本应用加入电池优化白名单，闹钟和局域网访问才稳定。\n在哔哩哔哩/公众号关注 郑羊羊 查看使用教程。\n免费开源，禁止商用，如为购买所得，请举报退款！")
             .setPositiveButton("去设置") { _, _ ->
                 try {
                     startActivity(

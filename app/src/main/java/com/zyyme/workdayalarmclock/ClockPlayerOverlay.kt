@@ -62,6 +62,7 @@ internal class ClockPlayerOverlay(
     private val queue = findViewById<LinearLayout>(R.id.clock_queue)
     private val queueList = findViewById<RecyclerView>(R.id.clock_queue_list)
     private val queueStatus = findViewById<TextView>(R.id.clock_queue_status)
+    private val queueEmpty = findViewById<PlaylistEmptyView>(R.id.playlist_empty)
     private val queueBack = findViewById<ImageView>(R.id.clock_queue_back)
     private val queueLike = findViewById<ImageView>(R.id.clock_queue_like)
     /** Large-screen devices (tablets, TV-sized panels) get a roomier transport card and queue. */
@@ -362,6 +363,7 @@ internal class ClockPlayerOverlay(
         queue.animate().cancel()
         queue.alpha = 1f
         queue.visibility = View.GONE
+        queueEmpty.setEmptyVisible(false)
         applyColors()
         tvSongName.visibility = View.VISIBLE
         (playButton.parent as View).visibility = View.VISIBLE
@@ -372,12 +374,12 @@ internal class ClockPlayerOverlay(
     private fun refreshQueue() {
         val rows = PlayQueueStore.items()
         queueAdapter.submit(rows, PlayQueueStore.first)
-        queueStatus.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        queueStatus.text = when {
-            PlayQueueStore.loading -> "\u6b63\u5728\u52a0\u8f7d\u2026"
-            PlayQueueStore.unavailable -> "\u6682\u65f6\u65e0\u6cd5\u8bfb\u53d6\u64ad\u653e\u5217\u8868"
-            else -> "\u6ca1\u6709\u5f85\u64ad\u653e\u6b4c\u66f2"
-        }
+        val loading = PlayQueueStore.loading
+        val unavailable = PlayQueueStore.unavailable
+        queueList.visibility = if (rows.isEmpty()) View.GONE else View.VISIBLE
+        queueEmpty.setEmptyVisible(rows.isEmpty() && !loading && !unavailable)
+        queueStatus.visibility = if (rows.isEmpty() && (loading || unavailable)) View.VISIBLE else View.GONE
+        queueStatus.text = if (loading) "正在加载…" else "暂时无法读取播放列表"
         val canLike = MeService.me?.isMediaIdle() == false
         queueLike.isEnabled = canLike
         queueLike.alpha = if (canLike) 1f else .4f
@@ -497,6 +499,7 @@ internal class ClockPlayerOverlay(
         ViewCompat.setBackground(tvSongName, host.materialStateLayer(Color.TRANSPARENT, songColor, 12))
         findViewById<TextView>(R.id.clock_queue_title).setTextColor(songColor)
         queueStatus.setTextColor(timeColor)
+        queueEmpty.setHintColor(timeColor)
         listOf(queueBack, queueLike).forEach {
             it.styleIcon(secondaryFill, secondaryInk, 4)
             it.enlargeTransportGlyph(9)

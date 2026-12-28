@@ -60,7 +60,7 @@ import java.util.Locale
 /**
  * 时钟
  */
-class ClockActivity : ScreenShapeActivity() {
+class ClockActivity : CountdownActivity() {
     companion object {
         @Volatile
         var me: ClockActivity? = null
@@ -617,11 +617,7 @@ class ClockActivity : ScreenShapeActivity() {
         })
         touchLayer.setOnClickListener { onClockTapped() }
         touchLayer.isFocusable = true
-        touchLayer.setOnTouchListener { _, event ->
-            // 始终消费，保证所有事件都喂给 GestureDetector（双击才判得出来）
-            detector.onTouchEvent(event)
-            true
-        }
+        touchLayer.setOnTouchListener(ClockEdgeGestures(this, detector))
     }
 
     private fun lockScreen() {

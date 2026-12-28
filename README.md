@@ -248,6 +248,8 @@ http://设备IP:8880/abc/brightness
 ### 屏幕形状
 设置页顶部的「显示模式」可手动切换方屏、圆屏、平切，选择仅对本应用生效。未手动选择时默认方屏，不读取系统启动器的显示模式。前台页面切换形状后立即重排，无需重启。301A 平切轮廓的校准比例集中定义在 `ScreenOutline.FLAT_CENTER_Y_RATIO`，其他平切设备需以实机截图重新校准。
 
+小屏与大屏时钟可在屏幕左、右边缘上下滑动调节亮度和媒体音量。播放列表为空时显示 Web 控制台二维码，加入歌曲后恢复歌曲列表。
+
 ### 时钟模式 （智能手表）
 点击控制台顶栏任意非右侧按钮的位置，或者点击常驻的通知，即可开启，或是作为双击电源键打开的相机来打开，勾选 时钟模式 可以默认启动到时钟模式  
 
@@ -292,6 +294,14 @@ http://设备IP:8880/abc/brightness
 #### 我的歌单
 可以使用内置浏览器打开Web控制台，实现点击即放的播放控制  
 <img width="1280" height="800" alt="image" src="https://github.com/user-attachments/assets/40ef7d94-d976-49d2-bcc7-8df90c97ad1e" />
+
+#### 倒计时
+从表盘设置的「快捷入口」打开倒计时。收起面板后仍会计时，到点自动弹出提醒。
+
+就像微波炉的按钮，时间按钮是累加的，比如你按1和0.5就是一分半
+<img width="300" src="https://github.com/user-attachments/assets/0478006a-3501-4252-a809-8625e91259b4" />
+还可以让AI设置“10分钟后提醒我关电源”这样的功能
+<img width="300" src="https://github.com/user-attachments/assets/d767494d-0ac0-4bf3-8b84-74d9bdb99e26" />
 
 
 ### 应用列表
@@ -390,6 +400,17 @@ Android之外的系统，如果需要图形界面时再装 LVGL：把LVGL二进�
 点击顶栏空白的地方可以进入 [时钟模式](#时钟模式)，  
 点击时间可以切换保持亮屏，点击日期可以切换浅色和深色主题
 
+### 手动授权部分权限
+如果在授权辅助功能时提示“受限制的设置”，请在系统设置，“应用”中找到工作咩闹钟，并在右上角菜单“允许受限制的设置”
+如果你的设置精简了设置，导致打不开设置项，可以用adb授权
+```
+# 辅助功能（开机启动，自动更新，AI操作屏幕）
+adb shell settings put secure enabled_accessibility_services com.ko.workdayalarmclock/com.zyyme.workdayalarmclock.MeAccessibilityService
+adb shell settings put secure accessibility_enabled 1
+# 设备管理员（锁屏用的）
+adb shell dpm set-active-admin com.ko.workdayalarmclock/com.zyyme.workdayalarmclock.MeDeviceAdminReceiver
+```
+
 
 ## 指令
 ```shell
@@ -463,6 +484,14 @@ adb shell settings put global wifi_suspend_optimizations_enabled 0
 rk3128单核性能拉完了，但音质不错，被迫换了libopus  
 做了灯控，一圈灯光会跟随音乐律动  
 建议开启辅助功能，这样左上角的尖尖就可以点击返回，长按多任务了  
+
+如果你的各种adb工具箱连不上，那你可以用adb命令行手动运行这个，就可以连上了
+```
+adb root
+adb shell
+echo -n 'zyyme' > /sys/class/android_usb/android0/iSerial
+exit
+```
 
 但是你会发现系统会将工作咩闹钟在切换App时杀掉，这时候需要
 ```

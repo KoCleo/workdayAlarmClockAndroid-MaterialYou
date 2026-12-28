@@ -15,6 +15,7 @@ import android.os.SystemClock
 import com.zyyme.workdayalarmclock.MeAccessibilityService
 import com.zyyme.workdayalarmclock.MeService
 import com.zyyme.workdayalarmclock.MeSettings
+import com.zyyme.workdayalarmclock.MeUpdater
 import com.zyyme.workdayalarmclock.MeViomiLed
 import com.zyyme.workdayalarmclock.MeYsLed
 import com.zyyme.workdayalarmclock.xiaozhi.wake.VoiceWakeBridge
@@ -839,6 +840,10 @@ object XiaozhiAssistant {
                 log("回到时钟")
                 host?.openClock() ?: "设备未就绪"
             },
+            startCountdown = { minutes, text ->
+                log("倒计时 $minutes 分钟" + if (text.isBlank()) "" else " 提醒：$text")
+                host?.startCountdown(minutes, text) ?: "设备未就绪"
+            },
             // 辅助功能在跑才把屏幕工具挂上去；关掉后网关下次取目录就看不见它们
             allowScreen = MeAccessibilityService.isRunning,
             screenDump = {
@@ -1110,10 +1115,17 @@ object XiaozhiAssistant {
             return
         }
         if (!VoiceWakeBridge.isPluginInstalled(ctx)) {
-            log("语音唤醒：插件未安装")
+            if (MeUpdater.isPluginOutdated(ctx)) {
+                // 插件装了但版本太旧：让主界面菜单里的「立即更新」显示出来
+                MeUpdater.onPluginOutdated()
+                log("语音唤醒：插件版本过旧，点击右上角菜单「立即更新」")
+            } else {
+                log("语音唤醒：插件未安装")
+            }
             restoreAudioMode()
             return
         }
+        MeUpdater.clearPluginOutdated()
         val keywords = MeSettings.getXiaozhiWakeKeywords(ctx)
         val threshold = MeSettings.getXiaozhiWakeThreshold(ctx)
         val signature = "$threshold|$keywords"

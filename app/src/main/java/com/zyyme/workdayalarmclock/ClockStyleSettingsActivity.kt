@@ -58,13 +58,14 @@ internal fun loadDeskSlots(context: Context): IntArray {
 }
 
 
-class ClockStyleSettingsActivity : ScreenShapeActivity() {
+class ClockStyleSettingsActivity : CountdownActivity() {
     companion object {
         private const val STYLE = "clockStyle"
         private const val REQUEST_PICK_WALLPAPER = 201
         private const val REQUEST_CROP_WALLPAPER = 202
         private const val PENDING_URI = "wallpaperUri"
         private const val FACE_PALETTE = 30
+        private const val COUNTDOWN = 32
         private const val FACE_OLED = 31
         internal const val CLOCK_ORIENTATION = "clock_manual_orientation"
 
@@ -117,7 +118,9 @@ class ClockStyleSettingsActivity : ScreenShapeActivity() {
         if (::page.isInitialized) page.onScreenOutlineChanged()
     }
 
-    private fun refreshMenu() = page.updateEntries(when (style) {
+    private fun refreshMenu() = page.updateEntries(listOf(
+        MaterialMenuEntry(COUNTDOWN, "快捷入口", "倒计时")
+    ) + when (style) {
         ClockStyle.FOREST -> smallClockEntries()
         ClockStyle.DESK -> deskClockEntries()
         ClockStyle.FLIP, ClockStyle.ANALOG -> faceEntries()
@@ -240,11 +243,12 @@ class ClockStyleSettingsActivity : ScreenShapeActivity() {
 
     private fun onMenuAction(action: Int) {
         when (action) {
+            COUNTDOWN -> showCountdown()
             FACE_PALETTE -> showFaceChoice("主题", FaceOptions.PALETTE, FaceOptions.paletteNames)
             FACE_OLED -> showFaceChoice("OLED 屏保", FaceOptions.OLED, FaceOptions.oledNames)
             3 -> if (style == ClockStyle.FOREST) rotateClock() else {
                 startActivity(Intent(this, WebActivity::class.java)
-                    .putExtra(WebActivity.EXTRA_URL, "http://127.0.0.1:8080/playlist.html"))
+                    .putExtra(WebActivity.EXTRA_URL, MeService.consoleLocalUrl("/playlist.html")))
             }
             4 -> chooseWallpaper()
             5 -> {

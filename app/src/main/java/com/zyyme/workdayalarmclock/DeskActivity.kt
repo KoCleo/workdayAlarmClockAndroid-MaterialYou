@@ -67,7 +67,7 @@ import kotlin.math.roundToInt
  * 大屏时钟模式
  * 触屏音箱桌面时钟模式
  */
-class DeskActivity : ScreenShapeActivity() {
+class DeskActivity : CountdownActivity() {
     companion object {
         @Volatile
         var me: DeskActivity? = null
@@ -533,10 +533,7 @@ class DeskActivity : ScreenShapeActivity() {
         menuTrigger.setOnClickListener { setTopControlsVisible(!showTopControls) }
         menuTrigger.isFocusable = true
         menuTrigger.setOnLongClickListener(longClickListener)
-        menuTrigger.setOnTouchListener { _, event ->
-            menuGestureDetector.onTouchEvent(event)
-            true
-        }
+        menuTrigger.setOnTouchListener(ClockEdgeGestures(this, menuGestureDetector))
     }
 
     private fun openAppList() {

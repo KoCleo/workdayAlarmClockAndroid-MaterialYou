@@ -21,7 +21,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import kotlin.math.abs
 
-class FaceClockActivity : ScreenShapeActivity() {
+class FaceClockActivity : CountdownActivity() {
     companion object {
         private const val STYLE = "face_style"
         internal var visible: FaceClockActivity? = null

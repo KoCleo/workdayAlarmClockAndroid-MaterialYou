@@ -25,5 +25,8 @@
         <TextView android:id="@+id/clock_queue_status" android:layout_width="match_parent"
             android:layout_height="match_parent" android:gravity="center"
             android:textAppearance="?attr/textAppearanceBodySmall" />
+        <com.zyyme.workdayalarmclock.PlaylistEmptyView android:id="@+id/playlist_empty"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:visibility="gone" />
     </FrameLayout>
 </LinearLayout>

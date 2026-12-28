@@ -68,6 +68,7 @@ import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.locks.LockSupport
 import kotlin.collections.iterator
 import kotlin.jvm.java
 import kotlin.math.abs
@@ -159,6 +160,58 @@ class MeService : Service() {
             private set
         private val logUiNotifyPending = java.util.concurrent.atomic.AtomicBoolean(false)
 
+        private const val DEFAULT_CONSOLE_PORT_SUFFIX = ":8080"
+
+        /** Go 输出的 Web 端口（含冒号，如 :8080），收到 PORT 行后更新 */
+        @Volatile private var consolePortSuffix = DEFAULT_CONSOLE_PORT_SUFFIX
+
+        /** Go 启动后输出 PORT 8080 这样的行，这里只记录端口，IP 每次按当前网络实时获取 */
+        fun onConsolePort(value: String) {
+            val port = value.trim().toIntOrNull() ?: return
+            if (port in 1..65535) {
+                consolePortSuffix = ":$port"
+            }
+        }
+
+        fun getRealtimeIp(): String {
+            try {
+                val interfaces = NetworkInterface.getNetworkInterfaces()
+                while (interfaces.hasMoreElements()) {
+                    val intf = interfaces.nextElement()
+                    if (!intf.isUp || intf.isLoopback) continue
+                    for (addr in intf.inetAddresses) {
+                        if (!addr.isLoopbackAddress && addr is Inet4Address) {
+                            return addr.hostAddress
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("workdayAlarmClock", "获取IP失败", e)
+            }
+            return "在Wi-Fi设置查看IP"
+        }
+
+        private fun isIpv4(ip: String): Boolean {
+            val parts = ip.split(".")
+            if (parts.size != 4) return false
+            return parts.all { p ->
+                p.isNotEmpty() && p.length <= 3 && (p.toIntOrNull() ?: -1) in 0..255
+            }
+        }
+
+        /** 当前设备实时 IP + Go 保存的端口；拿不到 IP 时回退本机默认地址 */
+        fun consoleHostUrl(): String {
+            val ip = getRealtimeIp()
+            return if (isIpv4(ip)) "http://$ip$consolePortSuffix" else "http://127.0.0.1$consolePortSuffix"
+        }
+
+        fun consoleUrl(path: String): String = consoleHostUrl() + path
+
+        /** 本机回环地址 + Go 端口：内置浏览器、本机音频这类不用走局域网 IP 的地方用 */
+        fun consoleLocalUrl(): String = "http://127.0.0.1$consolePortSuffix"
+
+        fun consoleLocalUrl(path: String): String = consoleLocalUrl() + path
+
         const val ACTION_PLAY = "com.zyyme.workdayalarmclock.ACTION_PLAY"
         const val ACTION_NEXT = "com.zyyme.workdayalarmclock.ACTION_NEXT"
         const val ACTION_PREVIOUS = "com.zyyme.workdayalarmclock.ACTION_PREVIOUS"
@@ -167,6 +220,9 @@ class MeService : Service() {
 
         /** 提前唤醒：拉起服务并短暂保持 CPU、Wi-Fi 可用，给网络重连留时间，不发 wake */
         const val ACTION_PREWAKE = "com.zyyme.workdayalarmclock.ACTION_PREWAKE"
+
+        /** 倒计时到点（CountdownStore 排的系统闹钟触发） */
+        const val ACTION_COUNTDOWN_DONE = "com.zyyme.workdayalarmclock.ACTION_COUNTDOWN_DONE"
 
         /** 预唤醒提前量 */
         private const val PRE_WAKE_LEAD_MS = 60_000L
@@ -183,6 +239,12 @@ class MeService : Service() {
         private const val PLAYBACK_RETRY_DELAY_MS = 1000L
         private const val PLAYBACK_RESUME_REWIND_MS = 2000
         private const val PLAYBACK_CHECKPOINT_INTERVAL_MS = 1000L
+        /** PLAYAT 阻塞等待开播的上限和末端自旋窗口 单位是毫秒和纳秒 */
+        private const val MAX_SYNC_BLOCK_MS = 10000L
+        private const val SPIN_NANOS = 1_500_000L
+        /** 开播后再按时间基准校正一次：起播后多久校正，偏差超过多少毫秒才 seek */
+        private const val SYNC_CORRECT_AFTER_MS = 1000L
+        private const val SYNC_CORRECT_THRESHOLD_MS = 20L
 
         /** 读主频的 sysfs 节点，按顺序试：硬件上限优先，没有再用当前策略上限 */
         private val CPU_FREQ_NODES = arrayOf("cpuinfo_max_freq", "scaling_max_freq")
@@ -319,6 +381,10 @@ class MeService : Service() {
     private var lastKnownPositionMs = 0
     private var playbackDurationMs = 0
     private var pendingSeekPositionMs: Int? = null
+    // 全屋同步开播（PLAYAT）：基准时间 unix ms，0 表示当前没有待执行的开播
+    private var syncPlayAtMs = 0L
+    private var lastPlayAtMs = 0L
+    private var syncCorrectRunnable: Runnable? = null
     private var pendingLyricSong: LyricSong? = null
     private var currentLyricSong: LyricSong? = null
     private var requestedLyricSong: LyricSong? = null
@@ -468,6 +534,8 @@ class MeService : Service() {
     @SuppressLint("WrongConstant")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val startAction = intent?.action
+        // 进程刚起来的话先把上次的倒计时状态读回来（到点闹钟可能马上要用）
+        CountdownStore.ensureLoaded(this)
         // 预唤醒和正式唤醒都先拿 CPU 锁与限时 Wi-Fi 锁：冷启动时服务实例还不存在，
         // 预唤醒要撑过等待 WiFi 重连的 60 秒
         if (startAction == ACTION_WAKE || startAction == ACTION_PREWAKE) {
@@ -493,6 +561,10 @@ class MeService : Service() {
                 // 保持前台给 Wi-Fi 重连留时间，不触发 timeJob；不启动任何 Activity。
                 updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
                 print2LogView("预唤醒：等待 WiFi 重连")
+            } else if (startAction == ACTION_COUNTDOWN_DONE) {
+                // 倒计时到点：不是 wake，不惊动 Go；getForegroundService 同样要求保持前台
+                updateForegroundServiceType(cameraFeaturesEnabled(), microphoneFeaturesEnabled())
+                mainHandler.post { CountdownStore.onAlarmFired(this) }
             }
             return 0
         }
@@ -530,6 +602,11 @@ class MeService : Service() {
         syncWomicMicSetting()
         // 小智模块只需要上下文 + 宿主回调，放在"可能提前 return"之前接上
         XiaozhiAssistant.attach(this, buildXiaozhiHost())
+
+        // 服务是被倒计时闹钟拉起来的（进程之前被回收了）：初始化完再处理到点
+        if (startAction == ACTION_COUNTDOWN_DONE) {
+            mainHandler.post { CountdownStore.onAlarmFired(this) }
+        }
 
         // 如果不需要启动Go服务，这个服务将只有播放音频url的功能
         if (!MainActivity.startService) {
@@ -1023,6 +1100,21 @@ class MeService : Service() {
         override fun openApp(packageName: String): String = this@MeService.openApp(packageName)
 
         override fun openClock(): String = this@MeService.openClock()
+
+        override fun startCountdown(minutes: Float, text: String): String {
+            if (minutes < 0f) return "倒计时时长必须大于 0 分钟"
+            if (minutes == 0f) {
+                mainHandler.post { CountdownStore.cancelReminder(this@MeService) }
+                return "已取消倒计时"
+            }
+            mainHandler.post { CountdownStore.startReminder(this@MeService, minutes, text) }
+            val minutesText = if (minutes % 1f == 0f) minutes.toInt().toString() else minutes.toString()
+            return if (text.isBlank()) {
+                "已开始 ${minutesText} 分钟倒计时，到时间会响铃"
+            } else {
+                "已开始 ${minutesText} 分钟倒计时，到时间会响铃并显示：$text"
+            }
+        }
 
         override fun screenDump(): String = accessibleUi()?.dumpClickableNodes()?.joinToString("\n")
             ?: ME_ACCESSIBILITY_OFF
@@ -1791,26 +1883,7 @@ class MeService : Service() {
     }
 
 
-    fun getIp(): String {
-        val interfaces = NetworkInterface.getNetworkInterfaces()
-
-        while (interfaces.hasMoreElements()) {
-            val intf = interfaces.nextElement()
-
-            if (!intf.isUp || intf.isLoopback)
-                continue
-
-            for (addr in intf.inetAddresses) {
-                if (!addr.isLoopbackAddress &&
-                    addr is Inet4Address
-                ) {
-                    return addr.hostAddress
-                }
-            }
-        }
-
-        return "在Wi-Fi设置查看IP"
-    }
+    fun getIp(): String = getRealtimeIp()
 
     fun print2LogView(inp:String) {
         // go获取不到ip，得靠Android了
@@ -1915,6 +1988,9 @@ class MeService : Service() {
                 lastSetVol = set
                 print2LogView("音量最高" + max + "对应" + per + "%设置为" + set)
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, set, AudioManager.FLAG_SHOW_UI);
+            } else if (s.startsWith("PORT ")) {
+                onConsolePort(s.substring(5))
+                PlayQueueStore.onPlaybackChanged()
             } else if (s.startsWith("WEATHER ")) {
                 weatherText = s.substring(8).trim()
             } else if (s == "WEATHERAL" || s.startsWith("WEATHERAL ")) {
@@ -1975,6 +2051,13 @@ class MeService : Service() {
                     seekPlaybackTo(0)
                 } else {
                     seekPlaybackTo(defaultSeek)
+                }
+            } else if (s.startsWith("PLAYAT ")) {
+                // 全屋同步开播：PLAYAT <unix_ms>，各机按时间和自己的同步偏移算从哪开播
+                val t = s.substring(7).trim().toLongOrNull()
+                if (t != null) {
+                    print2LogView("同步开播 $t")
+                    runOnPlaybackThread { handlePlayAt(t) }
                 }
             } else if (s == "PAUSE") {
                 // Go 端已经置了 IsPaused，这里只做本地暂停，不能再回传 pause1
@@ -2206,6 +2289,12 @@ class MeService : Service() {
         }
     }
 
+    /** 停止倒计时到点的提示音播放（不走停止键的按键绑定/小智逻辑） */
+    fun stopCountdownAlert() {
+        stopPlayback()
+        PlayQueueStore.onPlaybackChanged()
+    }
+
     /**
      * 播放器播放url
      */
@@ -2217,6 +2306,8 @@ class MeService : Service() {
     }
 
     private fun startNewPlayback(url: String, autoPlay: Boolean) {
+        clearSyncPlay()
+        lastPlayAtMs = 0L
         lastLyricPositionMs = 0
         lyricDisplayPosition.clear()
         playbackGeneration++
@@ -2461,6 +2552,9 @@ class MeService : Service() {
 
         if (playWhenReady) {
             startAction()
+        } else if (syncPlayAtMs != 0L) {
+            // 同步开播指令已经到了：按现在的时间重新算等待/追进度
+            scheduleSyncPlay()
         } else {
             meMediaPlaybackManager?.updatePlaybackState(
                 PlaybackStateCompat.STATE_PAUSED,
@@ -2525,6 +2619,7 @@ class MeService : Service() {
     }
 
     private fun finishPlaybackAndGoNext(fromError: Boolean) {
+        clearSyncPlay()
         stopPlaybackCheckpoint()
         releasePlayer()
         playerState = PlayerState.IDLE
@@ -2885,6 +2980,128 @@ class MeService : Service() {
     private fun isProtocolLine(line: String): Boolean =
         line.length >= 2 && line[0] in 'A'..'Z' && line[1] in 'A'..'Z'
 
+    /**
+     * 全屋同步开播：T 时刻偏移为 0 的设备应在曲目 0ms，本机偏移 defaultSeek，
+     * 任意时刻应在的位置 = 当前unix_ms - T + defaultSeek，负的就等到点从 0 播，正的就 seek 追进度。
+     */
+    private fun handlePlayAt(t: Long) {
+        if (isStop) return
+        if (t == lastPlayAtMs) return // 同一条指令的重复广播
+        lastPlayAtMs = t
+        syncPlayAtMs = t
+        scheduleSyncPlay()
+    }
+
+    private fun clearSyncPlay() {
+        syncPlayAtMs = 0L
+        syncCorrectRunnable?.let { playbackHandler.removeCallbacks(it) }
+        syncCorrectRunnable = null
+    }
+
+    // 开播后等 SYNC_CORRECT_AFTER_MS 再校一次：AudioTrack/硬件起播有延迟，
+    // 到那时按时间基准算出该在的位置，实际落后/超前就 seek 一次补齐
+    private fun scheduleSyncCorrection() {
+        syncCorrectRunnable?.let { playbackHandler.removeCallbacks(it) }
+        syncCorrectRunnable = null
+        val t = lastPlayAtMs
+        if (t == 0L || isStop) return
+        val due = t + SYNC_CORRECT_AFTER_MS
+        val delay = (due - System.currentTimeMillis()).coerceAtLeast(0L)
+        val runnable = Runnable {
+            syncCorrectRunnable = null
+            if (isStop || lastPlayAtMs != t || playerState != PlayerState.PLAYING) return@Runnable
+            val expected = System.currentTimeMillis() - t + defaultSeek
+            val actual = try {
+                activePlayerPosition()?.toLong()
+            } catch (e: IllegalStateException) {
+                null
+            }
+            if (actual == null) return@Runnable
+            val diff = expected - actual
+            print2LogView("同步校正 期望 ${expected}ms 实际 ${actual}ms 差 ${diff}ms")
+            if (kotlin.math.abs(diff) < SYNC_CORRECT_THRESHOLD_MS) return@Runnable
+            if (expected < 0) return@Runnable
+            if (playbackDurationMs > 0 && expected >= playbackDurationMs - 200) return@Runnable
+            seekPlaybackTo(expected.toInt())
+        }
+        syncCorrectRunnable = runnable
+        playbackHandler.postDelayed(runnable, delay)
+    }
+
+    private fun scheduleSyncPlay() {
+        val t = syncPlayAtMs
+        if (t == 0L || isStop) return
+        var elapsed = System.currentTimeMillis() - t + defaultSeek
+        if (elapsed < 0) {
+            // 定时器精度不够，直接阻塞，最多10秒
+            // 用单调时钟 + parkNanos，最后 1.5ms 自旋，避免 Handler/Thread.sleep 的唤醒误差
+            val waitMs = (-elapsed).coerceAtMost(MAX_SYNC_BLOCK_MS)
+            val deadlineNanos = SystemClock.elapsedRealtimeNanos() + waitMs * 1_000_000L
+            while (true) {
+                val remain = deadlineNanos - SystemClock.elapsedRealtimeNanos()
+                if (remain <= 0L) break
+                if (remain > SPIN_NANOS) {
+                    LockSupport.parkNanos(remain - SPIN_NANOS / 2)
+                }
+            }
+            if (syncPlayAtMs != t || isStop) return
+            elapsed = if (-elapsed > MAX_SYNC_BLOCK_MS) 0L
+            else (SystemClock.elapsedRealtimeNanos() - deadlineNanos) / 1_000_000L
+        }
+        startPlaybackAt(elapsed.coerceAtLeast(0))
+    }
+
+    private fun startPlaybackAt(positionMs: Long) {
+        if (isStop) {
+            clearSyncPlay()
+            return
+        }
+        // 还没加载好：保留 syncPlayAtMs，等 handlePlayerPrepared 时再按当时时间追进度
+        if (playerState != PlayerState.PREPARED &&
+            playerState != PlayerState.PAUSED &&
+            playerState != PlayerState.PLAYING
+        ) {
+            return
+        }
+        val clamped = if (playbackDurationMs > 0) {
+            positionMs.coerceAtMost((playbackDurationMs - 1).toLong())
+        } else {
+            positionMs
+        }
+        val pos = clamped.coerceAtLeast(0).toInt()
+        syncPlayAtMs = 0L
+        playWhenReady = true
+        resumeAfterAudioFocusGain = false
+        print2LogView("同步开播 位置 ${pos}ms 偏移 ${defaultSeek}ms")
+        val alreadyPlaying = playerState == PlayerState.PLAYING
+        // 正在播时点“尝试对齐”等场景 pos 会是 0，也必须 seek 回 0 才有效果
+        if ((pos > 0 || alreadyPlaying) && (player != null || eqPlayer != null)) {
+            try {
+                player?.seekTo(pos)
+                eqPlayer?.seekTo(pos)
+                lastKnownPositionMs = pos
+                meMediaPlaybackManager?.updatePlaybackState(
+                    PlaybackStateCompat.STATE_PLAYING,
+                    pos.toLong()
+                )
+            } catch (e: IllegalStateException) {
+                print2LogView("同步开播跳转失败: $e")
+            }
+        }
+        if (alreadyPlaying) {
+            scheduleSyncCorrection()
+            return
+        }
+        val currentPlayer = player
+        val currentEqPlayer = eqPlayer
+        if (currentPlayer != null) {
+            startPreparedPlayer(currentPlayer)
+        } else if (currentEqPlayer != null) {
+            startEqPlayer(currentEqPlayer)
+        }
+        scheduleSyncCorrection()
+    }
+
     private fun requestPausePlayback(
         resumeAfterFocusGain: Boolean = false,
         // Go 自己发来的 PAUSE 不能再回传 pause1，否则这条命令会在
@@ -2895,6 +3112,7 @@ class MeService : Service() {
             toGo("pause1")
         }
         runOnPlaybackThread {
+            clearSyncPlay()
             this.resumeAfterAudioFocusGain = resumeAfterFocusGain && playWhenReady
             playWhenReady = false
             if (isPlaybackPlaying()) {
@@ -2914,6 +3132,7 @@ class MeService : Service() {
     private fun requestResumePlayback() {
         toGo("pause0")
         runOnPlaybackThread {
+            clearSyncPlay()
             playWhenReady = true
             resumeAfterAudioFocusGain = false
             val currentPlayer = player
@@ -3292,6 +3511,7 @@ class MeService : Service() {
     private fun stopPlayback(resetProgress: Boolean = true) {
         runOnPlaybackThread {
             clearLyrics()
+            clearSyncPlay()
             playbackGeneration++
             releasePlayer()
             playerState = PlayerState.IDLE
@@ -3331,6 +3551,7 @@ class MeService : Service() {
         }
         runOnPlaybackThread {
             clearLyrics()
+            clearSyncPlay()
             playbackGeneration++
             releasePlayer()
             playerState = PlayerState.IDLE
@@ -3792,7 +4013,7 @@ class MeService : Service() {
         when (actionId) {
             KeyBindings.ACTION_AI_WAKE -> {
                 print2LogView("按键绑定 唤醒小智")
-                XiaozhiAssistant.start(chime = true)
+                XiaozhiAssistant.smartToggle(chime = true)
             }
             KeyBindings.ACTION_STOP -> {
                 ClockActivity.me?.showMsg("停止")

@@ -41,7 +41,7 @@ object MeUpdater {
      * 低于它的插件一律按「没装」处理，逼用户更新——老插件缺新接口、缺模型，
      * 放过它只会在运行时炸出更难查的问题（AbstractMethodError / 模型找不到）。
      */
-    const val PLUGIN_MIN_VERSION_CODE = 4
+    const val PLUGIN_MIN_VERSION_CODE = 5
     private const val PLUGIN_RELEASE_TAG = "voicewake"
     private const val PLUGIN_RELEASE_API =
         "https://api.github.com/repos/$PLUGIN_REPO/releases/tags/$PLUGIN_RELEASE_TAG"
@@ -84,6 +84,11 @@ object MeUpdater {
     var hasUpdate = false
         private set
 
+    // 启动语音唤醒时发现唤醒插件版本过旧，用来决定菜单里「立即更新」是否显示
+    @Volatile
+    var pluginOutdated = false
+        private set
+
     // 等用户授权「安装未知应用」的安装包，授权返回后自动继续装
     private data class PendingInstall(val apk: File, val plugin: Boolean, val automatic: Boolean)
     @Volatile private var pendingInstall: PendingInstall? = null
@@ -96,6 +101,17 @@ object MeUpdater {
     }
 
     private var lastAutoCheckAt = -AUTO_CHECK_INTERVAL_MS
+
+    /** 语音唤醒启动时发现插件已装但版本低于最低要求 */
+    fun onPluginOutdated() {
+        pluginOutdated = true
+    }
+
+    /** 插件版本已满足要求（例如更新完成后再次启动唤醒），收起插件更新提示 */
+    fun clearPluginOutdated() {
+        pluginOutdated = false
+    }
+
 
     /**
      * 文件检测 su 是否存在（不执行 su，不弹授权框）
@@ -215,15 +231,7 @@ object MeUpdater {
         val appContext = context.applicationContext
         Thread {
             try {
-                val info = fetchPluginRelease()
-                if (info == null) {
-                    log("没找到插件 release（tag=$PLUGIN_RELEASE_TAG），请检查仓库 Releases")
-                    return@Thread
-                }
-                log("插件包 ${info.apkName}")
-                val apk = download(appContext, info) ?: return@Thread
-                log("插件下载完成 ${apk.absolutePath}")
-                install(appContext, apk, forPlugin = true)
+                doInstallPlugin(appContext)
             } catch (e: Exception) {
                 log("插件下载出错：$e")
                 e.printStackTrace()
@@ -231,6 +239,18 @@ object MeUpdater {
                 updating = false
             }
         }.start()
+    }
+
+    private fun doInstallPlugin(context: Context) {
+        val info = fetchPluginRelease()
+        if (info == null) {
+            log("没找到插件 release（tag=$PLUGIN_RELEASE_TAG），请检查仓库 Releases")
+            return
+        }
+        log("插件包 ${info.apkName}")
+        val apk = download(context, info) ?: return
+        log("插件下载完成 ${apk.absolutePath}")
+        install(context, apk, forPlugin = true)
     }
 
     /**
@@ -281,6 +301,12 @@ object MeUpdater {
     /** 装了但版本低于 [PLUGIN_MIN_VERSION_CODE] 也算没装，否则宿主会用到插件里没有的能力 */
     fun isPluginInstalled(context: Context): Boolean =
         pluginVersionCode(context) >= PLUGIN_MIN_VERSION_CODE
+
+    /** 插件装了，但版本低于 [PLUGIN_MIN_VERSION_CODE] */
+    fun isPluginOutdated(context: Context): Boolean {
+        val code = pluginVersionCode(context)
+        return code >= 0 && code < PLUGIN_MIN_VERSION_CODE
+    }
 
     private data class InstallerWindow(val packageName: String?, val deadline: Long,
         val installClicked: Boolean = false)
@@ -373,7 +399,13 @@ object MeUpdater {
 
     private fun doUpdate(context: Context, silent: Boolean = false) {
         val currentVersion = versionName(context)
-        val info = resolveReleaseInfo(currentVersion) ?: return
+        val info = resolveReleaseInfo(currentVersion)
+        if (info == null) {
+            if (!silent && pluginOutdated) {
+                if (isPluginOutdated(context)) doInstallPlugin(context) else clearPluginOutdated()
+            }
+            return
+        }
         installUpdate(context, info, silent)
     }
 
