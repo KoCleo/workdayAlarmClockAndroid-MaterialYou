@@ -440,7 +440,7 @@ object MeSettings {
         return when (style) {
             ClockStyle.FOREST -> Intent(context, ClockActivity::class.java)
             ClockStyle.DESK -> Intent(context, DeskActivity::class.java)
-            ClockStyle.FLIP, ClockStyle.ANALOG -> FaceClockActivity.intent(context, style)
+            ClockStyle.FLIP, ClockStyle.ANALOG, ClockStyle.DYNAMIC -> FaceClockActivity.intent(context, style)
         }
     }
 

@@ -28,6 +28,7 @@ internal class FaceClockView(context: Context) : View(context) {
     private val hsv = floatArrayOf(0f, .44f, .87f)
     private val clock = Calendar.getInstance()
     private val digits = Array(60) { if (it < 10) "0$it" else it.toString() }
+    private val dynamicDigits by lazy { DynamicDigits() }
     private val numeralFont = Typeface.create("sans-serif-condensed", Typeface.BOLD)
     private val captionFont = Typeface.create("sans-serif", Typeface.NORMAL)
     private var outline = ScreenOutline(ScreenMode.SQUARE, 0, 0)
@@ -57,7 +58,7 @@ internal class FaceClockView(context: Context) : View(context) {
         showSeconds = enabled(FaceOptions.SECONDS)
         showDivider = enabled(FaceOptions.DIVIDER, true)
         showNumbers = enabled(FaceOptions.NUMBERS, true)
-        cycle24 = if (style == ClockStyle.FLIP) enabled(FaceOptions.FORMAT, true) else true
+        cycle24 = style == ClockStyle.ANALOG || enabled(FaceOptions.FORMAT, true)
         oled = FaceOptions.choice(context, style, FaceOptions.OLED)
         val parts = ArrayList<String>(3)
         if (enabled(FaceOptions.DATE)) parts += "M月d日"
@@ -120,7 +121,12 @@ internal class FaceClockView(context: Context) : View(context) {
             val offset = minOf(context.dp(3).toFloat(), minOf(width, height) * .014f)
             canvas.translate((offset * sin(phase)).toFloat(), (offset * cos(phase)).toFloat())
         }
-        if (style == ClockStyle.FLIP) drawFlip(canvas, accent) else drawDial(canvas, accent)
+        when (style) {
+            ClockStyle.DYNAMIC -> dynamicDigits.draw(canvas, outline, lyricBandTop, hour, minute, accent)
+            ClockStyle.FLIP -> drawFlip(canvas, accent)
+            ClockStyle.ANALOG -> drawDial(canvas, accent)
+            else -> Unit
+        }
         canvas.restoreToCount(save)
     }
 

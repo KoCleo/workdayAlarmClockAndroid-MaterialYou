@@ -96,7 +96,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
         val title = when (style) {
             ClockStyle.FOREST -> "小屏时钟菜单"
             ClockStyle.DESK -> "大屏时钟菜单"
-            ClockStyle.FLIP, ClockStyle.ANALOG -> "${style.label}设置"
+            ClockStyle.FLIP, ClockStyle.ANALOG, ClockStyle.DYNAMIC -> "${style.label}设置"
         }
         page = MaterialMenuPage(this, title, { finish() }, ::onMenuAction)
         content.addView(page.view, FrameLayout.LayoutParams(-1, -1))
@@ -123,7 +123,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
     ) + when (style) {
         ClockStyle.FOREST -> smallClockEntries()
         ClockStyle.DESK -> deskClockEntries()
-        ClockStyle.FLIP, ClockStyle.ANALOG -> faceEntries()
+        ClockStyle.FLIP, ClockStyle.ANALOG, ClockStyle.DYNAMIC -> faceEntries()
     })
 
     private fun faceEntries(): List<MaterialMenuEntry> {
@@ -135,7 +135,9 @@ class ClockStyleSettingsActivity : CountdownActivity() {
             checked = FaceOptions.enabled(this, style, option, default), settingKey = FaceOptions.key(style, option))
         fun choice(id: Int, title: String, key: String, options: Array<String>) =
             MaterialMenuEntry(id, appearanceGroup, title, options.getOrElse(FaceOptions.choice(this, style, key)) { options.first() })
-        val face = if (style == ClockStyle.FLIP) listOf(
+        val face = if (style == ClockStyle.DYNAMIC) listOf(
+            toggle("24 小时制", FaceOptions.FORMAT, default = true)
+        ) else if (style == ClockStyle.FLIP) listOf(
             toggle("24 小时制", FaceOptions.FORMAT, default = true),
             toggle("显示秒", FaceOptions.SECONDS),
             toggle("显示上午／下午", FaceOptions.PERIOD, detail = "使用 12 小时制时显示。"),
@@ -146,11 +148,11 @@ class ClockStyleSettingsActivity : CountdownActivity() {
             toggle("显示秒针", FaceOptions.SECONDS),
             toggle("显示数字刻度", FaceOptions.NUMBERS, default = true)
         )
-        return face + listOf(
+        return face + listOfNotNull(
             MaterialMenuEntry(0, faceGroup, "显示歌词",
                 checked = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS), settingKey = MeSettings.KEY_LYRICS),
-            choice(FACE_PALETTE, "主题", FaceOptions.PALETTE, FaceOptions.paletteNames),
-            toggle(if (style == ClockStyle.FLIP) "显示分隔线" else "显示辅助刻度",
+            choice(FACE_PALETTE, "主题", FaceOptions.PALETTE, FaceOptions.paletteNames(style)),
+            if (style == ClockStyle.DYNAMIC) null else toggle(if (style == ClockStyle.FLIP) "显示分隔线" else "显示辅助刻度",
                 FaceOptions.DIVIDER, appearanceGroup, default = true),
             choice(FACE_OLED, "OLED 屏保", FaceOptions.OLED, FaceOptions.oledNames),
             toggle("强制横屏", FaceOptions.LANDSCAPE, screenGroup),
@@ -244,7 +246,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
     private fun onMenuAction(action: Int) {
         when (action) {
             COUNTDOWN -> showCountdown()
-            FACE_PALETTE -> showFaceChoice("主题", FaceOptions.PALETTE, FaceOptions.paletteNames)
+            FACE_PALETTE -> showFaceChoice("主题", FaceOptions.PALETTE, FaceOptions.paletteNames(style))
             FACE_OLED -> showFaceChoice("OLED 屏保", FaceOptions.OLED, FaceOptions.oledNames)
             3 -> if (style == ClockStyle.FOREST) rotateClock() else {
                 startActivity(Intent(this, WebActivity::class.java)

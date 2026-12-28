@@ -247,14 +247,9 @@ object CountdownStore {
         bringClockToFront(context)
     }
 
-    /**
-     * 时钟界面不在前台时：按「使用大屏时钟」开关拉起 Desk / Clock
-     * （和「自动回到时钟」、小智的「回到时钟」同一套），拉起来的界面会弹倒计时浮窗。
-     */
+    /** 所有表盘及设置页在可见时都已监听倒计时，直接在当前页弹窗即可。 */
     private fun bringClockToFront(context: Context) {
-        if (ClockActivity.me?.isActivityStarted == true || DeskActivity.me?.isActivityStarted == true) {
-            return
-        }
+        if (listeners.isNotEmpty()) return
         val appContext = context.applicationContext
         try {
             MeSettings.applyClockTheme(appContext)

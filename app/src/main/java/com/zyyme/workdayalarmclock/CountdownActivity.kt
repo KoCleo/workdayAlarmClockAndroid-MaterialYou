@@ -44,10 +44,12 @@ abstract class CountdownActivity : ScreenShapeActivity(), CountdownStore.Listene
         card.isClickable = true
         overlay.setOnClickListener { dialog.dismiss() }
         val mask = OverlayPanelSpec.CircleMaskDrawable(0xED16191F.toInt())
-        overlay.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val w = overlay.width
-            val h = overlay.height
-            if (w <= 0 || h <= 0) return@addOnLayoutChangeListener
+        overlay.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val w = right - left
+            val h = bottom - top
+            if (w <= 0 || h <= 0 || (w == oldRight - oldLeft && h == oldBottom - oldTop)) {
+                return@addOnLayoutChangeListener
+            }
             val round = screenShape.geometry.curved
             val metrics = OverlayPanelSpec.measure(w, h, resources.displayMetrics.density, round)
             val place = OverlayPanelSpec.placeCard(metrics, w, h, round)
