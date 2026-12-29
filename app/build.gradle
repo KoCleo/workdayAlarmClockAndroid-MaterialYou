@@ -13,8 +13,8 @@ android {
         minSdk 14
         multiDexEnabled true
         targetSdk 32
-        versionCode 206
-        versionName "62.07"
+        versionCode 207
+        versionName "62.07.1"
         // 只保留应用实际使用的语言资源，去掉 AndroidX/Material 自带的其他语言包
         resourceConfigurations += ["zh", "zh-rCN"]
 

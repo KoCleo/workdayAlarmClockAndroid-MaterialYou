@@ -1,5 +1,6 @@
 package com.zyyme.workdayalarmclock
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
@@ -8,6 +9,7 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
 import android.os.SystemClock
 import android.view.View
 import androidx.core.view.ViewCompat
@@ -101,6 +103,10 @@ internal class FaceClockView(context: Context) : View(context) {
             second = nextSecond
         }
         if (hour != nextHour || minute != nextMinute) {
+            if (style == ClockStyle.DYNAMIC) {
+                val enabled = Build.VERSION.SDK_INT < 26 || ValueAnimator.areAnimatorsEnabled()
+                dynamicDigits.setTime(nextHour, nextMinute, now, hour >= 0 && enabled)
+            }
             previousHour = hour
             previousMinute = minute
             flipStart = if (animate) now else 0L
@@ -122,14 +128,18 @@ internal class FaceClockView(context: Context) : View(context) {
         val accent = if (oled == 1) ColorUtils.blendARGB(palette.accent, Color.HSVToColor(hsv), .64f) else palette.accent
         if (oled == 2) drawGlints(canvas, timestamp)
         val save = canvas.save()
-        if (oled != 0) {
+        if (oled != 0 && style != ClockStyle.DYNAMIC) {
             // Move the bright face by a few pixels on a slow loop to reduce static OLED wear.
             val phase = (timestamp % 720) * PI / 360
             val offset = minOf(context.dp(3).toFloat(), minOf(width, height) * .014f)
             canvas.translate((offset * sin(phase)).toFloat(), (offset * cos(phase)).toFloat())
         }
         when (style) {
-            ClockStyle.DYNAMIC -> dynamicDigits.draw(canvas, outline, lyricBandTop, hour, minute, accent, stackDigits)
+            ClockStyle.DYNAMIC -> {
+                if (dynamicDigits.draw(canvas, outline, lyricBandTop, accent, stackDigits, SystemClock.uptimeMillis())) {
+                    ViewCompat.postInvalidateOnAnimation(this)
+                }
+            }
             ClockStyle.FLIP -> drawFlip(canvas, accent)
             ClockStyle.ANALOG -> drawDial(canvas, accent)
             else -> Unit

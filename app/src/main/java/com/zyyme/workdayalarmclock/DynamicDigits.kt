@@ -12,9 +12,23 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.core.graphics.PathParser
 
-/** Proportional, overlapping figures. All outlines share a 380-unit cap height. */
+/** Fixed slots, proportional outlines. The outlines share a 380-unit cap height. */
 internal class DynamicDigits {
+    private companion object {
+        const val HALF_PITCH = 106f
+        const val PAIR_CENTER = 258f
+        const val ROW_CENTER = 214f
+        const val PAIR_WIDTH = 516f
+        const val INNER_EDGE = ROW_CENTER - 6f
+        const val OUTER_EDGE = 284f
+    }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val transform = Matrix()
+    private val tens = Path().apply { fillType = Path.FillType.EVEN_ODD }
+    private val ones = Path().apply { fillType = Path.FillType.EVEN_ODD }
+    // Cancel the slant already present in the outlines, especially the stems of 1 and 4.
+    private val slants = floatArrayOf(1.5f, 3.9f, 0f, 0f, 2.5f, 1.8f, 0f, 0f, 1f, 0f)
     private val widths = floatArrayOf(287f, 179f, 268f, 270f, 292f, 270f, 285f, 253f, 281f, 285f)
     private val glyphs = arrayOf(
         outline("""M150 1 C241 1 290 66 287 187 C284 308 232 378 137 378
@@ -44,13 +58,13 @@ internal class DynamicDigits {
             L250 335 C248 362 232 378 205 378 C178 378 163 361 165 334
             L167 295 L46 297 C16 297 0 281 0 254 C0 237 5 223 18 206 Z
             M178 107 L90 226 L171 225 Z"""),
-        outline("""M36 44 C38 17 54 5 80 5 L224 3 C249 3 262 16 262 38
-            C262 60 247 74 223 74 L106 76 L97 145 C113 134 134 128 158 128
-            C224 128 270 176 270 246 C270 327 213 378 129 378
-            C67 378 16 354 3 311 C-6 284 8 261 34 258 C53 255 66 262 81 281
-            C95 300 108 309 130 309 C162 309 182 286 182 251
-            C182 215 162 194 132 194 C113 194 102 200 87 211
-            C74 221 60 225 44 222 C21 217 15 200 18 178 Z"""),
+        outline("""M10 54 C11 24 30 6 61 6 L218 3 C243 3 256 16 256 38
+            C256 60 242 74 218 74 L89 76 L84 155 C104 136 129 128 156 128
+            C224 128 270 176 270 246 C270 327 214 378 131 378
+            C68 378 18 353 4 311 C-5 284 9 261 35 258 C54 255 67 263 81 281
+            C96 301 109 309 131 309 C163 309 183 286 183 251
+            C183 215 162 194 132 194 C112 194 99 204 85 217
+            C72 229 59 234 41 233 C16 232 1 216 2 190 Z"""),
         outline("""M84 176 C103 145 134 128 179 128 C240 128 285 176 285 246
             C285 325 228 378 148 378 C53 378 0 303 0 171
             C0 60 55 0 147 0 C200 0 249 28 255 66
@@ -83,39 +97,31 @@ internal class DynamicDigits {
     private val screenBlend = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val hsv = FloatArray(3)
 
-    private fun advance(value: Int): Float {
-        val first = value / 10
-        val overlap = when {
-            first == 1 -> 49f
-            value % 10 == 1 -> 40f
-            first == 2 -> 36f
-            else -> 44f
-        }
-        return widths[first] - overlap
-    }
+    private val roll = DynamicDigitRoll()
 
-    private fun pairWidth(value: Int) = advance(value) + widths[value % 10]
+    fun setTime(hour: Int, minute: Int, now: Long, animate: Boolean) =
+        roll.setTime(hour, minute, now, animate)
 
-    fun draw(canvas: Canvas, shape: ScreenOutline, lyricsTop: Int?, hour: Int, minute: Int,
-             accent: Int, stacked: Boolean) {
+    /** Returns true only while the view needs another animation frame. */
+    fun draw(canvas: Canvas, shape: ScreenOutline, lyricsTop: Int?, accent: Int,
+             stacked: Boolean, now: Long): Boolean {
         val bottom = minOf(shape.bottom, lyricsTop?.toFloat() ?: shape.bottom)
         val height = bottom - shape.top
-        if (height <= 0f) return
-        val w = pairWidth(hour)
-        val m = pairWidth(minute)
-        val width = if (stacked) maxOf(w, m) else w + 12f + m
-        val cap = if (stacked) 790f else 380f
+        if (height <= 0f) return false
+        // Neither scale nor anchors depend on the current glyphs, even for 11:11.
+        val width = if (stacked) PAIR_WIDTH else PAIR_WIDTH + 2 * PAIR_CENTER
+        val cap = if (stacked) 380f + 2 * ROW_CENTER else 380f
         val center = shape.top + height / 2f
         val limit = if (shape.curved) .5f else if (stacked) .82f else .682f
         val band = minOf(height * limit, shape.width * .92f * cap / width)
         val safeWidth = shape.bandWidth(center - band / 2, center + band / 2) * .96f
         val scale = minOf(band / cap, safeWidth / width)
-        if (scale <= 0f) return
+        if (scale <= 0f) return false
         canvas.save()
-        // Slight optical correction for the slant of the single-line figures.
-        val shift = if (stacked) 0f else 2.5f * scale
-        canvas.translate(shape.cx - width * scale / 2 + shift, center - cap * scale / 2)
+        canvas.clipRect(0f, shape.top, shape.width.toFloat(), bottom)
+        canvas.translate(shape.cx, center)
         canvas.scale(scale, scale)
+        val offset = roll.offset(now, stacked)
         Color.colorToHSV(accent, hsv)
         val hue = hsv[0]
         val saturation = hsv[1]
@@ -128,38 +134,55 @@ internal class DynamicDigits {
         hsv[1] = saturation * .954f
         hsv[2] = (brightness + .051f).coerceAtMost(1f)
         val highlight = Color.HSVToColor(hsv)
-        pair(canvas, hour, if (stacked) (width - w) / 2 else 0f, 0f, dark, accent, highlight)
-        pair(canvas, minute, if (stacked) (width - m) / 2 else w + 12f,
-            if (stacked) 410f else 0f, dark, accent, highlight)
+        val x = if (stacked) 0f else PAIR_CENTER
+        val y = if (stacked) ROW_CENTER else 0f
+        pair(canvas, 0, -x, -y, offset, stacked, dark, accent, highlight)
+        pair(canvas, 2, x, y, offset, stacked, dark, accent, highlight)
         if (!stacked) {
-            dot(canvas, w + 1.5f, 103f, topDot)
-            dot(canvas, w + 7.5f, 276f, bottomDot)
+            dot(canvas, -3f, -87f, topDot)
+            dot(canvas, 3f, 86f, bottomDot)
+        }
+        canvas.restore()
+        return roll.isMoving(now)
+    }
+
+    private fun pair(canvas: Canvas, index: Int, x: Float, y: Float, offset: Float,
+                     stacked: Boolean, dark: Int, light: Int, highlight: Int) {
+        canvas.save()
+        canvas.translate(x, y)
+        // Keep each roller inside its own row, away from the other row and lyrics.
+        val top = if (stacked && index == 2) -INNER_EDGE else -OUTER_EDGE
+        val bottom = if (stacked && index == 0) INNER_EDGE else OUTER_EDGE
+        canvas.clipRect(-280f, top, 280f, bottom)
+        column(tens, roll.slots[index], -HALF_PITCH, offset)
+        column(ones, roll.slots[index + 1], HALF_PITCH, offset)
+        paint.color = dark
+        canvas.drawPath(tens, paint)
+        paint.color = light
+        if (Build.VERSION.SDK_INT < 18) paint.xfermode = screenBlend
+        canvas.drawPath(ones, paint)
+        paint.xfermode = null
+        // Both paths include their rotation and rolling offsets, so the overlap travels too.
+        if (Build.VERSION.SDK_INT >= 18) {
+            canvas.clipPath(tens)
+            paint.color = highlight
+            canvas.drawPath(ones, paint)
         }
         canvas.restore()
     }
 
-    private fun pair(canvas: Canvas, value: Int, x: Float, y: Float, dark: Int, light: Int, highlight: Int) {
-        val first = glyphs[value / 10]
-        val second = glyphs[value % 10]
-        val dx = advance(value)
-        canvas.save()
-        canvas.translate(x, y)
-        paint.color = dark
-        canvas.drawPath(first, paint)
-        canvas.translate(dx, 0f)
-        paint.color = light
-        if (Build.VERSION.SDK_INT < 18) paint.xfermode = screenBlend
-        canvas.drawPath(second, paint)
-        paint.xfermode = null
-        // Clip instead of Path.op: older Android renderers may invert the counters.
-        if (Build.VERSION.SDK_INT >= 18) {
-            canvas.translate(-dx, 0f)
-            canvas.clipPath(first)
-            canvas.translate(dx, 0f)
-            paint.color = highlight
-            canvas.drawPath(second, paint)
-        }
-        canvas.restore()
+    private fun column(path: Path, slot: DynamicDigitRoll.Slot, x: Float, offset: Float) {
+        path.rewind()
+        val dy = if (slot.changed) offset else 0f
+        if (dy > 0f) addGlyph(path, slot.previous, slot.previousAngle, x, dy - DynamicDigitRoll.TRAVEL)
+        addGlyph(path, slot.number, slot.angle, x, dy)
+    }
+
+    private fun addGlyph(path: Path, number: Int, angle: Float, x: Float, y: Float) {
+        transform.setTranslate(-widths[number] / 2f, -190f)
+        transform.postRotate(angle - slants[number])
+        transform.postTranslate(x, y)
+        path.addPath(glyphs[number], transform)
     }
 
     private fun dot(canvas: Canvas, x: Float, y: Float, gradient: Shader) {
