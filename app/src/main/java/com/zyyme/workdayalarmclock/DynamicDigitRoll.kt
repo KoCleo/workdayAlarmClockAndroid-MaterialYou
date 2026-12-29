@@ -43,6 +43,13 @@ internal class DynamicDigitRoll {
 
     fun isMoving(now: Long) = start >= 0L && now - start < DURATION
 
+    /** Settle the horizontal reflow at the first landing, without the vertical rebound. */
+    fun layoutProgress(now: Long): Float {
+        if (!isMoving(now)) return 1f
+        val t = ((now - start) / 500f).coerceIn(0f, 1f)
+        return t * t * (3f - 2f * t)
+    }
+
     /** Incoming baseline: cross home at ~500 ms, peak at 720 ms, then settle without a second bounce. */
     fun offset(now: Long, stacked: Boolean): Float {
         if (!isMoving(now)) return 0f

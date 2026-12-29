@@ -42,11 +42,23 @@ class DynamicDigitRollTest {
         assertEquals(0f, roll.offset(2340, false), 0f)
     }
 
+    @Test fun horizontalLayoutSettlesBeforeTheVerticalRebound() {
+        roll.setTime(14, 51, 0, false)
+        roll.setTime(14, 52, 1000, true)
+        assertEquals(0f, roll.layoutProgress(1000), 0f)
+        assertEquals(.5f, roll.layoutProgress(1250), .001f)
+        assertEquals(1f, roll.layoutProgress(1500), 0f)
+        assertTrue(roll.offset(1720, false) < 0f)
+        assertEquals(1f, roll.layoutProgress(1720), 0f)
+    }
+
     @Test fun noAnimationOnFirstDrawOrWhenDisabled() {
         roll.setTime(11, 11, 100, true)
         assertFalse(roll.isMoving(100))
+        assertEquals(1f, roll.layoutProgress(100), 0f)
         roll.setTime(11, 12, 200, false)
         assertFalse(roll.isMoving(200))
+        assertEquals(1f, roll.layoutProgress(200), 0f)
         assertEquals(0f, roll.offset(200, true), 0f)
     }
 }

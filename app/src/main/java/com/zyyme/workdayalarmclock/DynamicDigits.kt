@@ -12,13 +12,12 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.core.graphics.PathParser
 
-/** Fixed slots, proportional outlines. The outlines share a 380-unit cap height. */
+/** Proportional, overlapping figures. The outlines share a 380-unit cap height. */
 internal class DynamicDigits {
     private companion object {
-        const val HALF_PITCH = 106f
-        const val PAIR_CENTER = 258f
+        const val COLON_GAP = 20f
         const val ROW_CENTER = 214f
-        const val PAIR_WIDTH = 516f
+        const val DESIGN_WIDTH = 516f
         const val INNER_EDGE = ROW_CENTER - 6f
         const val OUTER_EDGE = 284f
     }
@@ -99,6 +98,17 @@ internal class DynamicDigits {
 
     private val roll = DynamicDigitRoll()
 
+    private fun span(index: Int, progress: Float): Float {
+        val slot = roll.slots[index]
+        val target = widths[slot.number]
+        if (progress == 1f || !slot.changed) return target
+        val from = widths[slot.previous]
+        return from + (target - from) * progress
+    }
+
+    // Keep the overlap proportional to the narrower figure, especially for 1.
+    private fun pairWidth(first: Float, second: Float) = first + second - .23f * minOf(first, second)
+
     fun setTime(hour: Int, minute: Int, now: Long, animate: Boolean) =
         roll.setTime(hour, minute, now, animate)
 
@@ -108,8 +118,8 @@ internal class DynamicDigits {
         val bottom = minOf(shape.bottom, lyricsTop?.toFloat() ?: shape.bottom)
         val height = bottom - shape.top
         if (height <= 0f) return false
-        // Neither scale nor anchors depend on the current glyphs, even for 11:11.
-        val width = if (stacked) PAIR_WIDTH else PAIR_WIDTH + 2 * PAIR_CENTER
+        // Use the design envelope for scale so narrower times never zoom in.
+        val width = if (stacked) DESIGN_WIDTH else 2 * DESIGN_WIDTH
         val cap = if (stacked) 380f + 2 * ROW_CENTER else 380f
         val center = shape.top + height / 2f
         val limit = if (shape.curved) .5f else if (stacked) .82f else .682f
@@ -134,28 +144,37 @@ internal class DynamicDigits {
         hsv[1] = saturation * .954f
         hsv[2] = (brightness + .051f).coerceAtMost(1f)
         val highlight = Color.HSVToColor(hsv)
-        val x = if (stacked) 0f else PAIR_CENTER
-        val y = if (stacked) ROW_CENTER else 0f
-        pair(canvas, 0, -x, -y, offset, stacked, dark, accent, highlight)
-        pair(canvas, 2, x, y, offset, stacked, dark, accent, highlight)
+        val progress = roll.layoutProgress(now)
+        val h1 = span(0, progress)
+        val h2 = span(1, progress)
+        val m1 = span(2, progress)
+        val m2 = span(3, progress)
+        val hours = pairWidth(h1, h2)
+        val minutes = pairWidth(m1, m2)
+        // Center each row in portrait, or the entire string including the colon in landscape.
+        val colon = (hours - minutes) / 2f
+        val hourEnd = if (stacked) hours / 2f else colon - COLON_GAP / 2f
+        val minuteStart = if (stacked) -minutes / 2f else colon + COLON_GAP / 2f
+        pair(canvas, 0, hourEnd - hours + h1 / 2f, hourEnd - h2 / 2f, offset, stacked, dark, accent, highlight)
+        pair(canvas, 2, minuteStart + m1 / 2f, minuteStart + minutes - m2 / 2f, offset, stacked, dark, accent, highlight)
         if (!stacked) {
-            dot(canvas, -3f, -87f, topDot)
-            dot(canvas, 3f, 86f, bottomDot)
+            dot(canvas, colon - 3f, -87f, topDot)
+            dot(canvas, colon + 3f, 86f, bottomDot)
         }
         canvas.restore()
         return roll.isMoving(now)
     }
 
-    private fun pair(canvas: Canvas, index: Int, x: Float, y: Float, offset: Float,
+    private fun pair(canvas: Canvas, index: Int, tensX: Float, onesX: Float, offset: Float,
                      stacked: Boolean, dark: Int, light: Int, highlight: Int) {
         canvas.save()
-        canvas.translate(x, y)
+        if (stacked) canvas.translate(0f, if (index == 0) -ROW_CENTER else ROW_CENTER)
         // Keep each roller inside its own row, away from the other row and lyrics.
         val top = if (stacked && index == 2) -INNER_EDGE else -OUTER_EDGE
         val bottom = if (stacked && index == 0) INNER_EDGE else OUTER_EDGE
-        canvas.clipRect(-280f, top, 280f, bottom)
-        column(tens, roll.slots[index], -HALF_PITCH, offset)
-        column(ones, roll.slots[index + 1], HALF_PITCH, offset)
+        canvas.clipRect(-2 * DESIGN_WIDTH, top, 2 * DESIGN_WIDTH, bottom)
+        column(tens, roll.slots[index], tensX, offset)
+        column(ones, roll.slots[index + 1], onesX, offset)
         paint.color = dark
         canvas.drawPath(tens, paint)
         paint.color = light
