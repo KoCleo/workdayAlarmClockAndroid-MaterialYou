@@ -32,24 +32,23 @@ class FaceClockActivity : CountdownActivity() {
     }
 
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var backdrop: GlassBackdrop
+    private val songCover = SongCover(this, ::refreshBackdrop)
+    private var glass = false
     private lateinit var face: FaceClockView
     private lateinit var lyrics: ClockLyricView
     private var lyricsEnabled = false
     private lateinit var playbackOverlay: ClockPlayerOverlay
-    private var style = ClockStyle.FLIP
+    private var style = ClockStyle.DYNAMIC
     private var alarm = false
     private var resumed = false
     private var sound: SoundPool? = null
     private var sample = 0
     private var sampleLoaded = false
-    private var tickInterval = 60_000L
-    private val tick = object : Runnable {
-        override fun run() {
-            if (!resumed) return
-            val now = System.currentTimeMillis()
-            face.updateTime(now)
-            if (sampleLoaded) sound?.play(sample, .24f, .24f, 0, 0, 1f)
-            postTick(now)
+    private val clockTicker = object : ClockTicker(handler) {
+        override fun onTick(time: Long, initial: Boolean) {
+            face.updateTime(time)
+            if (!initial && sampleLoaded) sound?.play(sample, .24f, .24f, 0, 0, 1f)
         }
     }
     private val lyricTick = object : Runnable {
@@ -70,6 +69,8 @@ class FaceClockActivity : CountdownActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN or WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         if (alarm) window.addFlags(WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
         val frame = FrameLayout(this)
+        backdrop = GlassBackdrop(this)
+        frame.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
         face = FaceClockView(this)
         frame.addView(face, FrameLayout.LayoutParams(-1, -1))
         lyrics = ClockLyricView(this).apply {
@@ -137,7 +138,9 @@ class FaceClockActivity : CountdownActivity() {
 
     override fun onPause() {
         resumed = false
-        handler.removeCallbacks(tick)
+        songCover.clear()
+        backdrop.clear()
+        clockTicker.stop()
         handler.removeCallbacks(lyricTick)
         playbackOverlay.dismissImmediately()
         releaseSound()
@@ -176,7 +179,7 @@ class FaceClockActivity : CountdownActivity() {
     private fun isPortraitWindow(shape: ScreenOutline): Boolean =
         shape.height > shape.width || (shape.mode == ScreenMode.SQUARE && isPortraitDisplay())
 
-    private fun intentStyle() = ClockStyle.fromName(intent.getStringExtra(STYLE))?.takeIf { it.isExtraFace } ?: ClockStyle.FLIP
+    private fun intentStyle() = ClockStyle.fromName(intent.getStringExtra(STYLE))?.takeIf { it.isExtraFace } ?: ClockStyle.DYNAMIC
 
     private fun applyOptions() {
         val orientation = if (FaceOptions.enabled(this, style, FaceOptions.LANDSCAPE))
@@ -186,13 +189,26 @@ class FaceClockActivity : CountdownActivity() {
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val palette = FaceOptions.palette(this, style)
         face.configure(style, palette)
+        glass = palette.glass
+        onSongCoverChanged()
+        refreshBackdrop()
         lyrics.setTextColor(palette.ink)
         playbackOverlay.useFacePalette(palette)
         val ticking = style == ClockStyle.ANALOG && FaceOptions.enabled(this, style, FaceOptions.TICK)
         if (ticking && sound == null) loadSound() else if (!ticking) releaseSound()
-        tickInterval = if (ticking || FaceOptions.enabled(this, style, FaceOptions.SECONDS) ||
+        clockTicker.interval = if (ticking || FaceOptions.enabled(this, style, FaceOptions.SECONDS) ||
             FaceOptions.choice(this, style, FaceOptions.OLED) != 0) 1000L else 60_000L
-        postTick(System.currentTimeMillis())
+        clockTicker.start()
+    }
+
+    internal fun onSongCoverChanged() {
+        if (resumed) songCover.sync(style == ClockStyle.DYNAMIC)
+    }
+
+    private fun refreshBackdrop() {
+        val cover = songCover.bitmap
+        face.hasCover = cover != null
+        backdrop.show(glass, cover)
     }
 
     internal fun refreshLyricsBar() {
@@ -220,11 +236,6 @@ class FaceClockActivity : CountdownActivity() {
         lyrics.layoutParams = FrameLayout.LayoutParams(width.coerceAtLeast(1), height,
             Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = top }
         refreshLyricsBar()
-    }
-
-    private fun postTick(now: Long) {
-        handler.removeCallbacks(tick)
-        handler.postDelayed(tick, tickInterval - (now % tickInterval) + 8)
     }
 
     @Suppress("DEPRECATION")

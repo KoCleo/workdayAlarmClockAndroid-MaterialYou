@@ -37,6 +37,8 @@ internal class FaceClockView(context: Context) : View(context) {
     private var outline = ScreenOutline(ScreenMode.SQUARE, 0, 0)
     private var style = ClockStyle.FLIP
     private var palette = FaceOptions.palettes.first()
+    var hasCover = false
+        set(value) { field = value; invalidate() }
     private var showSeconds = false
     private var showDivider = true
     private var showNumbers = true
@@ -70,7 +72,6 @@ internal class FaceClockView(context: Context) : View(context) {
         format = if (parts.isEmpty() || style != ClockStyle.FLIP) null else SimpleDateFormat(parts.joinToString("   "), Locale.getDefault())
         hour = -1
         minute = -1
-        updateTime(System.currentTimeMillis())
     }
 
     fun updateOutline(shape: ScreenOutline) {
@@ -114,7 +115,8 @@ internal class FaceClockView(context: Context) : View(context) {
             minute = nextMinute
             metadata = format?.format(clock.time).orEmpty()
         }
-        val spoken = if (showSeconds) "${digits[hour]}:${digits[minute]}:${digits[second]}" else "${digits[hour]}:${digits[minute]}"
+        val hourText = if (style == ClockStyle.DYNAMIC) hour.toString() else digits[hour]
+        val spoken = if (showSeconds) "$hourText:${digits[minute]}:${digits[second]}" else "$hourText:${digits[minute]}"
         if (contentDescription != spoken) contentDescription = spoken
         invalidate()
     }
@@ -122,7 +124,7 @@ internal class FaceClockView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (outline.width <= 0 || outline.height <= 0 || hour < 0) return
-        canvas.drawColor(palette.surface)
+        if (!palette.glass && !hasCover) canvas.drawColor(palette.surface)
         val timestamp = clock.timeInMillis / 1000
         hsv[0] = (timestamp % 120) * 3f
         val accent = if (oled == 1) ColorUtils.blendARGB(palette.accent, Color.HSVToColor(hsv), .64f) else palette.accent
@@ -136,7 +138,7 @@ internal class FaceClockView(context: Context) : View(context) {
         }
         when (style) {
             ClockStyle.DYNAMIC -> {
-                if (dynamicDigits.draw(canvas, outline, lyricBandTop, accent, stackDigits, SystemClock.uptimeMillis())) {
+                if (dynamicDigits.draw(canvas, outline, lyricBandTop, accent, stackDigits, SystemClock.uptimeMillis(), palette.glass)) {
                     ViewCompat.postInvalidateOnAnimation(this)
                 }
             }

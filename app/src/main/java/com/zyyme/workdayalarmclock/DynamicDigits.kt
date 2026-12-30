@@ -96,13 +96,17 @@ internal class DynamicDigits {
     private val screenBlend = PorterDuffXfermode(PorterDuff.Mode.SCREEN)
     private val hsv = FloatArray(3)
 
+    private var glass: GlassDigits? = null
     private val roll = DynamicDigitRoll()
+
+    // A missing hour tens digit takes no space, including its share of the overlap.
+    private fun widthOf(number: Int) = if (number == DynamicDigitRoll.EMPTY) 0f else widths[number]
 
     private fun span(index: Int, progress: Float): Float {
         val slot = roll.slots[index]
-        val target = widths[slot.number]
+        val target = widthOf(slot.number)
         if (progress == 1f || !slot.changed) return target
-        val from = widths[slot.previous]
+        val from = widthOf(slot.previous)
         return from + (target - from) * progress
     }
 
@@ -114,7 +118,8 @@ internal class DynamicDigits {
 
     /** Returns true only while the view needs another animation frame. */
     fun draw(canvas: Canvas, shape: ScreenOutline, lyricsTop: Int?, accent: Int,
-             stacked: Boolean, now: Long): Boolean {
+             stacked: Boolean, now: Long, liquidGlass: Boolean = false): Boolean {
+        glass = if (liquidGlass) glass ?: GlassDigits(glyphs, widths, slants) else null
         val bottom = minOf(shape.bottom, lyricsTop?.toFloat() ?: shape.bottom)
         val height = bottom - shape.top
         if (height <= 0f) return false
@@ -157,7 +162,11 @@ internal class DynamicDigits {
         val minuteStart = if (stacked) -minutes / 2f else colon + COLON_GAP / 2f
         pair(canvas, 0, hourEnd - hours + h1 / 2f, hourEnd - h2 / 2f, offset, stacked, dark, accent, highlight)
         pair(canvas, 2, minuteStart + m1 / 2f, minuteStart + minutes - m2 / 2f, offset, stacked, dark, accent, highlight)
-        if (!stacked) {
+        val renderer = glass
+        if (!stacked && renderer != null) {
+            renderer.dot(canvas, colon - 3f, -87f, 0)
+            renderer.dot(canvas, colon + 3f, 86f, 1)
+        } else if (!stacked) {
             dot(canvas, colon - 3f, -87f, topDot)
             dot(canvas, colon + 3f, 86f, bottomDot)
         }
@@ -173,6 +182,12 @@ internal class DynamicDigits {
         val top = if (stacked && index == 2) -INNER_EDGE else -OUTER_EDGE
         val bottom = if (stacked && index == 0) INNER_EDGE else OUTER_EDGE
         canvas.clipRect(-2 * DESIGN_WIDTH, top, 2 * DESIGN_WIDTH, bottom)
+        glass?.let {
+            it.column(canvas, roll.slots[index], tensX, offset)
+            it.column(canvas, roll.slots[index + 1], onesX, offset)
+            canvas.restore()
+            return
+        }
         column(tens, roll.slots[index], tensX, offset)
         column(ones, roll.slots[index + 1], onesX, offset)
         paint.color = dark
@@ -182,7 +197,7 @@ internal class DynamicDigits {
         canvas.drawPath(ones, paint)
         paint.xfermode = null
         // Both paths include their rotation and rolling offsets, so the overlap travels too.
-        if (Build.VERSION.SDK_INT >= 18) {
+        if (Build.VERSION.SDK_INT >= 18 && !tens.isEmpty) {
             canvas.clipPath(tens)
             paint.color = highlight
             canvas.drawPath(ones, paint)
@@ -194,10 +209,12 @@ internal class DynamicDigits {
         path.rewind()
         val dy = if (slot.changed) offset else 0f
         if (dy > 0f) addGlyph(path, slot.previous, slot.previousAngle, x, dy - DynamicDigitRoll.TRAVEL)
-        addGlyph(path, slot.number, slot.angle, x, dy)
+        // Keep the initial frame identical to the old path, even when a new tens digit rolls in.
+        if (dy < DynamicDigitRoll.TRAVEL) addGlyph(path, slot.number, slot.angle, x, dy)
     }
 
     private fun addGlyph(path: Path, number: Int, angle: Float, x: Float, y: Float) {
+        if (number == DynamicDigitRoll.EMPTY) return
         transform.setTranslate(-widths[number] / 2f, -190f)
         transform.postRotate(angle - slants[number])
         transform.postTranslate(x, y)

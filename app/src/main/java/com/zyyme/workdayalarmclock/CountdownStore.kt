@@ -32,6 +32,7 @@ object CountdownStore {
 
     private const val PREFS_NAME = "countdown_state"
     private const val KEY_STATE = "state"
+    private const val KEY_TOTAL = "total_ms"
     private const val KEY_PENDING = "pending_ms"
     private const val KEY_END_AT = "end_at_wall_ms"
     private const val KEY_REMINDER = "reminder_text"
@@ -41,6 +42,10 @@ object CountdownStore {
     }
 
     @Volatile var state = STATE_IDLE
+        private set
+
+    /** Original duration for the progress arc. Pausing only changes pendingMs. */
+    @Volatile var totalMs = 0L
         private set
 
     /** 空闲时是已选的总时长，暂停时是冻结的剩余时长 */
@@ -80,6 +85,7 @@ object CountdownStore {
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         state = prefs.getInt(KEY_STATE, STATE_IDLE)
         pendingMs = prefs.getLong(KEY_PENDING, 0L)
+        totalMs = prefs.getLong(KEY_TOTAL, pendingMs)
         endAtWallMs = prefs.getLong(KEY_END_AT, 0L)
         reminderText = prefs.getString(KEY_REMINDER, "").orEmpty()
         if (state == STATE_RUNNING) {
@@ -135,6 +141,7 @@ object CountdownStore {
     fun start(context: Context) {
         ensureLoaded(context)
         if (state != STATE_IDLE || pendingMs <= 0L) return
+        totalMs = pendingMs
         val ctx = context.applicationContext
         endAtElapsedMs = SystemClock.elapsedRealtime() + pendingMs
         endAtWallMs = System.currentTimeMillis() + pendingMs
@@ -176,6 +183,7 @@ object CountdownStore {
         if (state == STATE_IDLE) return
         cancelAlarm(context.applicationContext)
         state = STATE_IDLE
+        totalMs = 0L
         pendingMs = 0L
         endAtWallMs = 0L
         reminderText = ""
@@ -188,6 +196,7 @@ object CountdownStore {
         ensureLoaded(context)
         MeService.me?.stopCountdownAlert()
         state = STATE_IDLE
+        totalMs = 0L
         pendingMs = 0L
         endAtWallMs = 0L
         reminderText = ""
@@ -207,6 +216,7 @@ object CountdownStore {
         cancelAlarm(ctx)
         reminderText = text
         pendingMs = (minutes * 60_000L).toLong()
+        totalMs = pendingMs
         endAtElapsedMs = SystemClock.elapsedRealtime() + pendingMs
         endAtWallMs = System.currentTimeMillis() + pendingMs
         state = STATE_RUNNING
@@ -220,6 +230,8 @@ object CountdownStore {
     /** 小智：取消当前倒计时并关闭倒计时浮窗 */
     fun cancelReminder(context: Context) {
         ensureLoaded(context)
+        // 响铃中取消也要把到点提示音停掉
+        if (state == STATE_FINISHED) MeService.me?.stopCountdownAlert()
         pendingOverlayAction = OVERLAY_HIDE
         stop(context)
         notifyChanged()
@@ -268,6 +280,7 @@ object CountdownStore {
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putInt(KEY_STATE, state)
             .putLong(KEY_PENDING, pendingMs)
+            .putLong(KEY_TOTAL, totalMs)
             .putLong(KEY_END_AT, endAtWallMs)
             .putString(KEY_REMINDER, reminderText)
             .apply()

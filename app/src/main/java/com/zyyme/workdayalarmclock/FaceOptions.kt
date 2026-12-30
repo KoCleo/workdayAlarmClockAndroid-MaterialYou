@@ -16,10 +16,12 @@ internal object FaceOptions {
     const val LANDSCAPE = "landscape"
     const val AWAKE = "awake"
     const val PALETTE = "palette"
+    const val GLASS = 4
+    const val DYNAMIC_PALETTE_KEY = "face_dynamic_palette"
     const val OLED = "oled"
 
     fun paletteNames(style: ClockStyle) = if (style == ClockStyle.DYNAMIC)
-        arrayOf("冰川蓝", "森林绿", "日落橙", "薰衣草紫") else arrayOf("森林绿", "暖沙色", "浅雾蓝", "深夜灰")
+        arrayOf("冰川蓝", "森林绿", "日落橙", "薰衣草紫", "液态玻璃") else arrayOf("森林绿", "暖沙色", "浅雾蓝", "深夜灰")
     val oledNames = arrayOf("关闭", "渐变换色", "彩色光点")
 
     fun key(style: ClockStyle, option: String) = "face_${style.name.lowercase()}_$option"
@@ -40,6 +42,7 @@ internal object FaceOptions {
                 context.smallClockAccent())
             2 -> dynamicPalette(0xFFFFA262.toInt())
             3 -> dynamicPalette(0xFFBA99FF.toInt())
+            GLASS -> dynamicPalette(0xFFE6EEFF.toInt()).copy(glass = true)
             else -> dynamicPalette(0xFF65A0E6.toInt())
         }
     }
@@ -49,7 +52,7 @@ internal object FaceOptions {
     )
 
     data class Palette(@ColorInt val surface: Int, @ColorInt val card: Int, @ColorInt val ink: Int,
-        @ColorInt val muted: Int, @ColorInt val accent: Int)
+        @ColorInt val muted: Int, @ColorInt val accent: Int, val glass: Boolean = false)
 
     val palettes = listOf(
         Palette(0xFF22291F.toInt(), 0xFF364131.toInt(), 0xFFEDF3E5.toInt(), 0xFFB9C7AF.toInt(), 0xFFC7DEA9.toInt()),

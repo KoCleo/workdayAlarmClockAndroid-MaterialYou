@@ -9,9 +9,9 @@ import kotlin.random.Random
 /** Four independently tilted figures, sharing one time base when several carry at once. */
 internal class DynamicDigitRoll {
     class Slot {
-        var number = -1
+        var number = EMPTY
             private set
-        var previous = -1
+        var previous = EMPTY
             private set
         var angle = 0f
             private set
@@ -24,6 +24,7 @@ internal class DynamicDigitRoll {
             previousAngle = angle
             if (number == next) return
             number = next
+            if (next == EMPTY) return
             // Sample once on entry, never on redraw or a neighbouring digit's carry.
             val tilt = 1f + Random.nextFloat() * 3.5f
             angle = if (Random.nextBoolean()) tilt else -tilt
@@ -34,8 +35,8 @@ internal class DynamicDigitRoll {
     private var start = -1L
 
     fun setTime(hour: Int, minute: Int, now: Long, animate: Boolean) {
-        start = if (animate && slots[0].number >= 0) now else -1L
-        slots[0].update(hour / 10)
+        start = if (animate && slots[1].number != EMPTY) now else -1L
+        slots[0].update(if (hour < 10) EMPTY else hour / 10)
         slots[1].update(hour % 10)
         slots[2].update(minute / 10)
         slots[3].update(minute % 10)
@@ -65,6 +66,7 @@ internal class DynamicDigitRoll {
     }
 
     companion object {
+        const val EMPTY = -1
         const val TRAVEL = 494f
         private const val PEAK = 720L
         private const val DURATION = 1340L

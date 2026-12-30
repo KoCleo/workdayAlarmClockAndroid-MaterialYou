@@ -9,7 +9,6 @@ import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.drawable.Animatable
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -75,12 +74,14 @@ class ClockActivity : CountdownActivity() {
     var mediaComponentName: ComponentName? = null
     @Volatile var isActivityStarted = false
 
-    private var timeHandler: Handler = Handler()
-    private var runnable: Runnable? = null
+    private val timeHandler = Handler(Looper.getMainLooper())
+    private lateinit var clockTicker: ClockTicker
     private var timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
     var isKeepScreenOn = false
 
+    private var displayedSeconds = ""
+    private var statusMessage = ""
     private var showMsgUntil = 0L
     private var lightTheme = false
     private var showSeconds = false
@@ -126,6 +127,11 @@ class ClockActivity : CountdownActivity() {
     private var wallpaperBitmap: Bitmap? = null
     private var framebufferCast: FramebufferCastOverlay? = null
     private var framebufferStreaming = false
+    private val songCover = SongCover(this, ::loadClockWallpaper)
+    internal fun onSongCoverChanged() {
+        if (isActivityStarted) songCover.sync()
+    }
+
     private val wallpaperQueue = ClockWallpaperQueue.forStyle(ClockStyle.FOREST)
     private val hourlyWallpaperRunnable = object : Runnable {
         override fun run() {
@@ -138,12 +144,21 @@ class ClockActivity : CountdownActivity() {
 
     fun showMsg(msg: String) {
         runOnUiThread {
+            statusMessage = msg
             showMsgUntil = SystemClock.elapsedRealtime() + 3000
-            findViewById<TextView>(R.id.tv_date).apply {
-                text = msg
-                visibility = View.VISIBLE
-            }
+            updateStatusLine(findViewById(R.id.tv_date))
         }
+    }
+
+    private fun updateStatusLine(label: TextView) {
+        if (SystemClock.elapsedRealtime() >= showMsgUntil) statusMessage = ""
+        val text = when {
+            !showSeconds || badgeMode || displayedSeconds.isEmpty() -> statusMessage
+            statusMessage.isEmpty() -> "$displayedSeconds 秒"
+            else -> "$displayedSeconds 秒 · $statusMessage"
+        }
+        setTextIfChanged(label, text)
+        label.visibility = if (text.isEmpty()) View.INVISIBLE else View.VISIBLE
     }
 
     /**
@@ -271,11 +286,13 @@ class ClockActivity : CountdownActivity() {
 
 
         // 歌词播放时提高刷新频率，其余情况仍按秒刷新
-        runnable = object : Runnable {
-            override fun run() {
-                val now = timeFormat.format(Date()).split(':')
+        clockTicker = object : ClockTicker(timeHandler) {
+            override fun onTick(time: Long, initial: Boolean) {
+                val now = timeFormat.format(Date(time)).split(':')
                 setTextIfChanged(tvTime, now[0])
                 setTextIfChanged(tvMinutes, now[1])
+                displayedSeconds = now[2]
+                updateStatusLine(tvDate)
                 val spokenTime = "${now[0]}:${now[1]}"
                 val digits = findViewById<View>(R.id.clock_digits)
                 if (digits.contentDescription != spokenTime) digits.contentDescription = spokenTime
@@ -284,15 +301,7 @@ class ClockActivity : CountdownActivity() {
                 val duration = service?.getPlaybackDuration() ?: 0
                 circularMusicProgress.setProgress(millis, duration)
                 refreshLyricsBar(millis)
-                if (SystemClock.elapsedRealtime() >= showMsgUntil) {
-                    setTextIfChanged(tvDate, if (showSeconds) "${now[2]} 秒" else "")
-                    tvDate.visibility = if (showSeconds && !badgeMode) View.VISIBLE else View.INVISIBLE
-                }
-                if (showLyrics && millis != null && service?.shouldShowLyrics() == true) {
-                    timeHandler.postDelayed(this, 250)
-                } else {
-                    timeHandler.postDelayed(this, 1000 - System.currentTimeMillis() % 1000)
-                }
+                interval = if (showLyrics && millis != null && service?.shouldShowLyrics() == true) 250L else 1000L
             }
         }
 
@@ -310,7 +319,7 @@ class ClockActivity : CountdownActivity() {
         super.onStart()
         isActivityStarted = true
         (wallpaperView.drawable as? Animatable)?.start()
-        runnable?.let { timeHandler.post(it) }
+        clockTicker.start()
         startVideoWallpaper()
         if (FramebufferFrameRenderer.isStreaming()) setFramebufferStreaming(true)
         FramebufferFrameRenderer.requestLatestFrame()
@@ -322,8 +331,9 @@ class ClockActivity : CountdownActivity() {
         timeHandler.removeCallbacks(confirmLongPress)
         timeHandler.removeCallbacks(confirmSingle)
         isActivityStarted = false
+        songCover.clear()
         (wallpaperView.drawable as? Animatable)?.stop()
-        runnable?.let { timeHandler.removeCallbacks(it) }
+        clockTicker.stop()
         if (::playbackOverlay.isInitialized) playbackOverlay.dismissImmediately()
         releaseWallpaperPlayer()
         super.onStop()
@@ -331,6 +341,7 @@ class ClockActivity : CountdownActivity() {
 
     override fun onResume() {
         super.onResume()
+        onSongCoverChanged()
         MeService.me?.restoreForeground()
         // NEXTWAKE 闹钟可能被系统清掉，每次恢复都补一次唤醒检查，Go 会去重并重新下发。
         // 闹钟响铃拉起这个界面时不能再补（keepOn 只有 ALARM 才会带），否则可能重复触发响铃
@@ -659,6 +670,10 @@ class ClockActivity : CountdownActivity() {
     private fun loadClockWallpaper() {
         if (isFinishing) return
         hideClockWallpaper()
+        songCover.bitmap?.let {
+            showImage(it, wallpaperView.width, wallpaperView.height, cover = true)
+            return
+        }
         val auto = wallpaperQueue.current()
         val selected = auto ?: savedClockWallpaper(filesDir)
         if (selected.extension.equals("mp4", ignoreCase = true)) {
@@ -709,8 +724,12 @@ class ClockActivity : CountdownActivity() {
             return
         }
 
+        showImage(bitmap, width, height)
+    }
+
+    private fun showImage(bitmap: Bitmap, width: Int, height: Int, cover: Boolean = false) {
         val old = wallpaperBitmap
-        wallpaperBitmap = bitmap
+        wallpaperBitmap = if (cover) null else bitmap
         wallpaperView.setImageBitmap(bitmap)
         wallpaperView.visibility = View.VISIBLE
         wallpaperLoaded = true
@@ -893,36 +912,6 @@ class ClockActivity : CountdownActivity() {
         screenShape.visibility = View.VISIBLE
     }
 
-    private fun decodeSampledFileSafely(file: File, width: Int, height: Int): Bitmap? {
-        return if (file.exists() && file.length() > 0L) {
-            try {
-                decodeSampledFile(file, width, height)
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            null
-        }
-    }
-
-    private fun decodeSampledFile(file: File, width: Int, height: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, width, height)
-        }
-        return BitmapFactory.decodeFile(file.absolutePath, options)
-    }
-
-    private fun calculateSampleSize(sourceWidth: Int, sourceHeight: Int, width: Int, height: Int): Int {
-        var sample = 1
-        while (sourceWidth / (sample * 2) >= width && sourceHeight / (sample * 2) >= height) {
-            sample *= 2
-        }
-        return sample
-    }
-
     private fun setTextIfChanged(view: TextView, text: String) {
         if (view.text.toString() != text) view.text = text
     }
@@ -958,13 +947,12 @@ class ClockActivity : CountdownActivity() {
 
     override fun onDestroy() {
         isActivityStarted = false
+        songCover.clear()
         XiaozhiCaption.removeListener(xiaozhiCaptionListener)
 //        mediaButtonReceiverDestroy()
         // 时间计时器回收
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)
-        if (runnable != null) {
-            timeHandler.removeCallbacks(runnable!!)
-        }
+        clockTicker.stop()
         hideFramebufferFrame()
         if (::wallpaperView.isInitialized) hideClockWallpaper()
 //        stopService(Intent(this, MeService::class.java))

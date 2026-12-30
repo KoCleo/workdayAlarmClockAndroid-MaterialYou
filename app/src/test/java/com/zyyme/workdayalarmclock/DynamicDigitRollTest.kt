@@ -16,14 +16,29 @@ class DynamicDigitRollTest {
         assertEquals(listOf(false, false, false, true), roll.slots.map { it.changed })
         assertEquals(before, roll.slots.map { it.previousAngle })
         assertEquals(before.take(3), roll.slots.take(3).map { it.angle })
-        assertTrue(roll.slots.all { abs(it.angle) in 1f..4.5f })
+        assertTrue(roll.slots.drop(1).all { abs(it.angle) in 1f..4.5f })
+    }
+
+    @Test fun unpaddedHoursStillAnimateWhenTheTensSlotIsEmpty() {
+        roll.setTime(8, 0, 0, true)
+        assertFalse(roll.isMoving(0))
+        assertEquals(listOf(DynamicDigitRoll.EMPTY, 8, 0, 0), roll.slots.map { it.number })
+        roll.setTime(8, 1, 100, true)
+        assertTrue(roll.isMoving(100))
+        assertEquals(listOf(false, false, false, true), roll.slots.map { it.changed })
+        roll.setTime(9, 59, 2000, false)
+        roll.setTime(10, 0, 3000, true)
+        assertTrue(roll.isMoving(3000))
+        assertEquals(DynamicDigitRoll.EMPTY, roll.slots[0].previous)
+        assertEquals(listOf(1, 0, 0, 0), roll.slots.map { it.number })
     }
 
     @Test fun handlesCarriesAndMidnight() {
         roll.setTime(23, 59, 0, false)
         roll.setTime(0, 0, 1000, true)
         assertEquals(listOf(2, 3, 5, 9), roll.slots.map { it.previous })
-        assertTrue(roll.slots.all { it.changed && it.number == 0 })
+        assertTrue(roll.slots.all { it.changed })
+        assertEquals(listOf(DynamicDigitRoll.EMPTY, 0, 0, 0), roll.slots.map { it.number })
         roll.setTime(0, 59, 2000, false)
         roll.setTime(1, 0, 3000, true)
         assertEquals(listOf(false, true, true, true), roll.slots.map { it.changed })

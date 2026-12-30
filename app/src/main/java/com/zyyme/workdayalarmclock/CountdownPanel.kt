@@ -1,6 +1,10 @@
 package com.zyyme.workdayalarmclock
 
 import android.content.Context
+import android.graphics.Color
+import android.widget.LinearLayout
+import androidx.core.view.ViewCompat
+import com.google.android.material.R.attr
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -13,10 +17,13 @@ import java.util.Locale
  */
 class CountdownPanel(
     private val context: Context,
-    root: View,
+    private val root: View,
     private val onDismiss: () -> Unit
 ) {
-    private val titleView = root.findViewById<View>(R.id.countdown_title)
+    private val titleView = root.findViewById<TextView>(R.id.countdown_title)
+    private val header = root.findViewById<View>(R.id.countdown_header)
+    private val close = root.findViewById<View>(R.id.countdown_close)
+    private val dial = root.findViewById<CountdownDial>(R.id.countdown_dial)
     private val timeView = root.findViewById<TextView>(R.id.countdown_time)
     private val addRow = root.findViewById<View>(R.id.countdown_add_row)
     private val startRow = root.findViewById<View>(R.id.countdown_start_row)
@@ -39,13 +46,29 @@ class CountdownPanel(
     }
 
     init {
+        val secondary = context.colorRole(attr.colorSecondaryContainer)
+        val onSecondary = context.colorRole(attr.colorOnSecondaryContainer)
+        val primary = context.colorRole(attr.colorPrimary)
+        fun button(view: TextView, fill: Int, ink: Int, radius: Int) {
+            ViewCompat.setBackground(view, context.materialStateLayer(fill, ink, radius))
+            view.setTextColor(ink)
+        }
+        for (view in listOf(startButton, pauseButton, okButton)) {
+            button(view, primary, context.colorRole(attr.colorOnPrimary), 32)
+        }
+        for (view in listOf(clearButton, stopButton)) button(view, secondary, onSecondary, 32)
+        ViewCompat.setBackground(close, context.materialStateLayer(Color.TRANSPARENT, primary, 24))
         titleView.setOnClickListener { onDismiss() }
-        addRow.findViewById<View>(R.id.countdown_add_0_5).setOnClickListener { CountdownStore.addMinutes(context, 0.5f) }
-        addRow.findViewById<View>(R.id.countdown_add_1).setOnClickListener { CountdownStore.addMinutes(context, 1f) }
-        addRow.findViewById<View>(R.id.countdown_add_2).setOnClickListener { CountdownStore.addMinutes(context, 2f) }
-        addRow.findViewById<View>(R.id.countdown_add_3).setOnClickListener { CountdownStore.addMinutes(context, 3f) }
-        addRow.findViewById<View>(R.id.countdown_add_5).setOnClickListener { CountdownStore.addMinutes(context, 5f) }
-        addRow.findViewById<View>(R.id.countdown_add_10).setOnClickListener { CountdownStore.addMinutes(context, 10f) }
+        close.setOnClickListener { onDismiss() }
+        val amounts = listOf(R.id.countdown_add_0_5 to .5f, R.id.countdown_add_1 to 1f,
+            R.id.countdown_add_2 to 2f, R.id.countdown_add_3 to 3f,
+            R.id.countdown_add_5 to 5f, R.id.countdown_add_10 to 10f)
+        for ((id, minutes) in amounts) {
+            val preset = addRow.findViewById<TextView>(id)
+            button(preset, context.tonalSurface(.13f), context.colorRole(attr.colorOnSurface), 16)
+            preset.contentDescription = if (minutes < 1) "增加30秒" else "增加${minutes.toInt()}分钟"
+            preset.setOnClickListener { CountdownStore.addMinutes(context, minutes) }
+        }
         clearButton.setOnClickListener { CountdownStore.clear(context) }
         startButton.setOnClickListener { CountdownStore.start(context) }
         pauseButton.setOnClickListener {
@@ -58,6 +81,29 @@ class CountdownPanel(
         okButton.setOnClickListener {
             CountdownStore.reset(context)
             onDismiss()
+        }
+    }
+
+    /** Keep 48dp targets on phones, scale the same controls for short and circular displays. */
+    fun fit(width: Int, height: Int, round: Boolean) {
+        val side = (width * if (round) .105f else .055f).toInt()
+        val top = (height * if (round) .065f else .025f).toInt()
+        val bottom = (height * if (round) .12f else .065f).toInt()
+        root.setPadding(side, top, side, bottom)
+        val unit = minOf(context.dp(48), (height - top - bottom) * 16 / 100)
+        val inset = if (round) width / 12 else 0
+        header.layoutParams = header.layoutParams.apply { this.height = unit }
+        header.setPadding(inset, 0, inset, 0)
+        close.layoutParams = close.layoutParams.apply { this.width = unit }
+        titleView.setPadding(unit, 0, unit, 0)
+        addRow.layoutParams = addRow.layoutParams.apply { this.height = 2 * unit + context.dp(6) }
+        for (row in listOf(startRow, controlRow, okRow)) {
+            row.layoutParams = (row.layoutParams as LinearLayout.LayoutParams).apply {
+                this.height = unit + unit / 12
+                topMargin = unit / 4
+                leftMargin = inset
+                rightMargin = inset
+            }
         }
     }
 
@@ -82,6 +128,14 @@ class CountdownPanel(
         setVisible(startRow, idle)
         setVisible(controlRow, runningOrPaused)
         setVisible(okRow, state == CountdownStore.STATE_FINISHED)
+        titleView.text = when (state) {
+            CountdownStore.STATE_PAUSED -> "已暂停"
+            CountdownStore.STATE_RUNNING -> "倒计时中"
+            CountdownStore.STATE_FINISHED -> "倒计时结束"
+            else -> "倒计时"
+        }
+        dial.active = runningOrPaused
+        timeView.maxLines = if (state == CountdownStore.STATE_FINISHED) 5 else 1
         pauseButton.text = if (state == CountdownStore.STATE_PAUSED) "继续" else "暂停"
         renderTime()
         handler.removeCallbacks(ticker)
@@ -98,7 +152,9 @@ class CountdownPanel(
             return
         }
         val ms = CountdownStore.currentMs()
-        timeView.text = formatMs(ms)
+        if (dial.active) dial.progress = ms.toFloat() / CountdownStore.totalMs.coerceAtLeast(1L)
+        val formatted = formatMs(ms)
+        if (timeView.text.toString() != formatted) timeView.text = formatted
         if (state == CountdownStore.STATE_IDLE) {
             // 时间是 0:00 时"清除"和"开始"都没有意义，置灰
             val usable = ms > 0L

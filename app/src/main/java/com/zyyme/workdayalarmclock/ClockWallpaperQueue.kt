@@ -1,5 +1,7 @@
 package com.zyyme.workdayalarmclock
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.drawable.Animatable
 import android.graphics.drawable.Drawable
@@ -12,7 +14,7 @@ internal class ClockWallpaperQueue private constructor() {
     companion object {
         private val small = ClockWallpaperQueue()
         private val large = ClockWallpaperQueue()
-        fun forStyle(style: ClockStyle) = if (style == ClockStyle.FOREST) small else large
+        fun forStyle(style: ClockStyle) = if (style == ClockStyle.DESK) large else small
     }
 
     private val autoWallpaperDirectory = File("/sdcard/zyymeWallpaper")
@@ -117,4 +119,39 @@ internal fun decodeAnimatedClockWallpaper(file: File, width: Int, height: Int): 
             decoder.setTargetSampleSize(sample)
         }
     }.getOrNull()?.takeIf { it is Animatable }
+}
+
+internal fun decodeSampledFileSafely(file: File, width: Int, height: Int): Bitmap? {
+    return if (file.exists() && file.length() > 0L) {
+        try {
+            decodeSampledFile(file, width, height)
+        } catch (_: Exception) {
+            null
+        }
+    } else {
+        null
+    }
+}
+
+private fun decodeSampledFile(file: File, width: Int, height: Int): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    val options = BitmapFactory.Options().apply {
+        inSampleSize = wallpaperSampleSize(bounds.outWidth, bounds.outHeight, width, height)
+    }
+    return BitmapFactory.decodeFile(file.absolutePath, options)
+}
+
+internal fun wallpaperSampleSize(sourceWidth: Int, sourceHeight: Int, width: Int, height: Int): Int {
+    var sample = 1
+    val targetWidth = width.coerceAtLeast(1)
+    val targetHeight = height.coerceAtLeast(1)
+    // Bound memory even when a square cover is cropped for a tall screen, or vice versa.
+    val maxPixels = maxOf(1_048_576L, targetWidth.toLong() * targetHeight * 2)
+    while ((sourceWidth / sample / 2 >= targetWidth && sourceHeight / sample / 2 >= targetHeight) ||
+        (sourceWidth / sample).toLong() * (sourceHeight / sample) > maxPixels) {
+        sample *= 2
+    }
+    return sample
 }

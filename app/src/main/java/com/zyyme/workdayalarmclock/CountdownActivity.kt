@@ -6,6 +6,7 @@ import android.graphics.drawable.ColorDrawable
 import android.view.Window
 import android.view.WindowManager
 import android.widget.FrameLayout
+import androidx.core.view.ViewCompat
 
 /** Shared by the clock screens and their settings. Closing the panel never cancels the timer. */
 abstract class CountdownActivity : ScreenShapeActivity(), CountdownStore.Listener {
@@ -43,7 +44,9 @@ abstract class CountdownActivity : ScreenShapeActivity(), CountdownStore.Listene
         overlay.addView(card)
         card.isClickable = true
         overlay.setOnClickListener { dialog.dismiss() }
-        val mask = OverlayPanelSpec.CircleMaskDrawable(0xED16191F.toInt())
+        val controller = CountdownPanel(this, card) { dialog.dismiss() }
+        val surface = tonalSurface(.06f)
+        val mask = OverlayPanelSpec.CircleMaskDrawable(surface)
         overlay.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             val w = right - left
             val h = bottom - top
@@ -56,10 +59,15 @@ abstract class CountdownActivity : ScreenShapeActivity(), CountdownStore.Listene
             card.layoutParams = FrameLayout.LayoutParams(place.width, place.height, place.gravity).apply {
                 topMargin = place.topMargin
             }
-            OverlayPanelSpec.applyBackground(overlay, card, mask, w, round, metrics.tinyScreen, metrics.fullScreen)
-            val x = OverlayPanelSpec.horizontalPadding(metrics, round)
-            val y = OverlayPanelSpec.verticalPadding(metrics, round)
-            card.setPadding(x, y, x, y)
+            if (round) {
+                mask.setCircle(OverlayPanelSpec.maskDiameter(metrics, w), w / 2f)
+                ViewCompat.setBackground(overlay, mask)
+                ViewCompat.setBackground(card, null)
+            } else {
+                ViewCompat.setBackground(overlay, null)
+                ViewCompat.setBackground(card, materialShape(surface, if (metrics.fullScreen) 0 else 28))
+            }
+            controller.fit(place.width, place.height, round)
         }
         dialog.setContentView(overlay)
         dialog.window?.apply {
@@ -67,7 +75,6 @@ abstract class CountdownActivity : ScreenShapeActivity(), CountdownStore.Listene
             addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
             setLayout(-1, -1)
         }
-        val controller = CountdownPanel(this, card) { dialog.dismiss() }
         dialog.setOnDismissListener {
             controller.detach()
             if (countdown === dialog) {

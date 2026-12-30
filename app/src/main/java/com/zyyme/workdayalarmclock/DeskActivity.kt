@@ -132,6 +132,11 @@ class DeskActivity : CountdownActivity() {
     private var sampledVideoTone: Boolean? = null
     private var framebufferStreaming = false
     private val hideTransportRunnable = Runnable { setTopControlsVisible(false) }
+    private val songCover = SongCover(this, ::loadWallpaper)
+    internal fun onSongCoverChanged() {
+        if (isActivityStarted) songCover.sync()
+    }
+
     private val wallpaperQueue = ClockWallpaperQueue.forStyle(ClockStyle.DESK)
     private var isUserSeeking = false
     private var systemNavigationDialogCount = 0
@@ -217,9 +222,9 @@ class DeskActivity : CountdownActivity() {
         updateLyricsLayout()
     }
 
-    private val nonLyricsRefreshRunnable = object : Runnable {
-        override fun run() {
-            val now = Date()
+    private val clockTicker = object : ClockTicker(handler) {
+        override fun onTick(time: Long, initial: Boolean) {
+            val now = Date(time)
             val service = MeService.me
             // 保留天气请求对服务启动时 writer 尚未就绪的重试；壁纸轮换由整点任务单独调度。
             service?.requestWeatherIfNeeded()
@@ -238,7 +243,6 @@ class DeskActivity : CountdownActivity() {
             val playing = service?.isMediaPlaying() == true
             updateProgress(position, service?.getPlaybackDuration() ?: 0, playing)
             if (!alarmMode && !queueOverlay.isVisible) ClockPlayerOverlay.maybeShowQueueHint(echoView, playing)
-            handler.postDelayed(this, 1000L - System.currentTimeMillis() % 1000L)
         }
     }
 
@@ -276,7 +280,6 @@ class DeskActivity : CountdownActivity() {
         lyricsEnabled = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
 
         grid.post {
-            loadWallpaper()
             sizePanels()
             applyConfiguredLayout()
                 handleIntent(intent)
@@ -303,7 +306,7 @@ class DeskActivity : CountdownActivity() {
         super.onStart()
         isActivityStarted = true
         (wallpaperView.drawable as? Animatable)?.start()
-        handler.post(nonLyricsRefreshRunnable)
+        clockTicker.start()
         startVideoWallpaper()
         setFramebufferStreaming(FramebufferFrameRenderer.isStreaming())
         FramebufferFrameRenderer.requestLatestFrame()
@@ -311,8 +314,9 @@ class DeskActivity : CountdownActivity() {
 
     override fun onStop() {
         isActivityStarted = false
+        songCover.clear()
         (wallpaperView.drawable as? Animatable)?.stop()
-        handler.removeCallbacks(nonLyricsRefreshRunnable)
+        clockTicker.stop()
         handler.removeCallbacks(refreshRunnable)
         lyricsRefreshScheduled = false
         if (::queueOverlay.isInitialized) queueOverlay.dismissImmediately()
@@ -323,6 +327,7 @@ class DeskActivity : CountdownActivity() {
 
     override fun onResume() {
         super.onResume()
+        onSongCoverChanged()
         MeService.me?.restoreForeground()
         // NEXTWAKE 闹钟可能被系统清掉，每次恢复都补一次唤醒检查，Go 会去重并重新下发。
         // 闹钟响铃拉起这个界面时不能再补，否则可能重复触发响铃
@@ -341,6 +346,7 @@ class DeskActivity : CountdownActivity() {
         refreshPinnedApps()
         updatePlaybackButton(MeService.me?.shouldShowPauseIcon() == true)
         grid.post {
+            loadWallpaper()
             sizePanels()
             applyConfiguredLayout()
             if (alarmMode) showAlarmControls(true) else setTopControlsVisible(false)
@@ -899,6 +905,13 @@ class DeskActivity : CountdownActivity() {
         videoWallpaperFile = null
         wallpaperVideoView.visibility = View.GONE
         wallpaperView.visibility = View.VISIBLE
+        songCover.bitmap?.let {
+            wallpaperView.setImageBitmap(it)
+            wallpaperBitmap?.recycle()
+            wallpaperBitmap = null
+            applyWallpaperTone(DeskWallpaperTone.prefersLightText(it, wallpaperView.width, wallpaperView.height))
+            return
+        }
         val auto = wallpaperQueue.current()
         val custom = auto ?: savedClockWallpaper(filesDir)
         if (custom.extension.equals("mp4", ignoreCase = true)) {
@@ -1170,42 +1183,13 @@ class DeskActivity : CountdownActivity() {
         screenShape.visibility = View.VISIBLE
     }
 
-    private fun decodeSampledFileSafely(file: File, width: Int, height: Int): Bitmap? {
-        return if (file.exists() && file.length() > 0L) {
-            try {
-                decodeSampledFile(file, width, height)
-            } catch (_: Exception) {
-                null
-            }
-        } else {
-            null
-        }
-    }
-
-    private fun decodeSampledFile(file: File, width: Int, height: Int): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(file.absolutePath, bounds)
-        val options = BitmapFactory.Options().apply {
-            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, width, height)
-        }
-        return BitmapFactory.decodeFile(file.absolutePath, options)
-    }
-
     private fun decodeSampledResource(resourceId: Int, width: Int, height: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeResource(resources, resourceId, bounds)
         val options = BitmapFactory.Options().apply {
-            inSampleSize = calculateSampleSize(bounds.outWidth, bounds.outHeight, width, height)
+            inSampleSize = wallpaperSampleSize(bounds.outWidth, bounds.outHeight, width, height)
         }
         return BitmapFactory.decodeResource(resources, resourceId, options)
-    }
-
-    private fun calculateSampleSize(sourceWidth: Int, sourceHeight: Int, width: Int, height: Int): Int {
-        var sample = 1
-        while (sourceWidth / (sample * 2) >= width && sourceHeight / (sample * 2) >= height) {
-            sample *= 2
-        }
-        return sample
     }
 
     private fun applyMask() {
@@ -1519,13 +1503,14 @@ class DeskActivity : CountdownActivity() {
 
     override fun onDestroy() {
         isActivityStarted = false
+        songCover.clear()
         wallpaperToneGeneration++
         releaseWallpaperPlayer()
         XiaozhiCaption.removeListener(xiaozhiCaptionListener)
         window.decorView.removeCallbacks(fullscreenRestoreRunnable)
         resetConfirmKeyLongPress()
         handler.removeCallbacks(refreshRunnable)
-        handler.removeCallbacks(nonLyricsRefreshRunnable)
+        clockTicker.stop()
         handler.removeCallbacks(hourlyUpdateRunnable)
         handler.removeCallbacks(hideTransportRunnable)
         hideFramebufferFrame()

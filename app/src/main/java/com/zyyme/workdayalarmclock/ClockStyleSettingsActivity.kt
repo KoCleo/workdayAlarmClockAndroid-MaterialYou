@@ -79,7 +79,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
     private lateinit var wallpaperQueue: ClockWallpaperQueue
     private var pendingWallpaperUri: Uri? = null
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val style by lazy { ClockStyle.fromName(intent.getStringExtra(STYLE)) ?: ClockStyle.FOREST }
+    private val style by lazy { ClockStyle.fromName(intent.getStringExtra(STYLE)) ?: ClockStyle.read(this) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         if (intent.getBooleanExtra("light", false) ||
@@ -89,7 +89,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
         super.onCreate(savedInstanceState)
         DynamicColors.applyToActivityIfAvailable(this)
         pendingWallpaperUri = savedInstanceState?.getParcelable(PENDING_URI)
-        if (!style.isExtraFace) wallpaperQueue = ClockWallpaperQueue.forStyle(style)
+        wallpaperQueue = ClockWallpaperQueue.forStyle(style)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         val content = FrameLayout(this)
         setContentView(content)
@@ -154,6 +154,10 @@ class ClockStyleSettingsActivity : CountdownActivity() {
             choice(FACE_PALETTE, "主题", FaceOptions.PALETTE, FaceOptions.paletteNames(style)),
             if (style == ClockStyle.DYNAMIC) null else toggle(if (style == ClockStyle.FLIP) "显示分隔线" else "显示辅助刻度",
                 FaceOptions.DIVIDER, appearanceGroup, default = true),
+            if (style == ClockStyle.DYNAMIC) MaterialMenuEntry(0, appearanceGroup, "显示唱片封面",
+                checked = MeSettings.isEnabled(this, MeSettings.KEY_SONG_COVER), settingKey = MeSettings.KEY_SONG_COVER) else null,
+            if (style == ClockStyle.DYNAMIC && FaceOptions.choice(this, style, FaceOptions.PALETTE) == FaceOptions.GLASS)
+                MaterialMenuEntry(4, appearanceGroup, "设置壁纸") else null,
             choice(FACE_OLED, "OLED 屏保", FaceOptions.OLED, FaceOptions.oledNames),
             toggle("强制横屏", FaceOptions.LANDSCAPE, screenGroup),
             toggle("保持亮屏", FaceOptions.AWAKE, screenGroup)
@@ -178,6 +182,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
             MaterialMenuEntry(3, display, "旋转屏幕"),
             setting("亮色主题", MeSettings.KEY_WHITE),
             setting("显示歌词", MeSettings.KEY_LYRICS),
+            setting("显示唱片封面", MeSettings.KEY_SONG_COVER),
             setting("显示秒", MeSettings.KEY_SHOW_SECONDS),
             setting("24 小时制", MeSettings.KEY_T24, true),
             setting("保持亮屏", MeSettings.KEY_DESK_KEEP_SCREEN_ON),
@@ -206,6 +211,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
             toggle(clock, "显示秒", MeSettings.KEY_SHOW_SECONDS),
             toggle(clock, "24 小时制", MeSettings.KEY_T24, true),
             toggle(clock, "显示歌词", MeSettings.KEY_LYRICS),
+            toggle(wallpaper, "显示唱片封面", MeSettings.KEY_SONG_COVER),
             MaterialMenuEntry(6, clock, "歌词 / 信息位置", if (loadLyricsPosition() == LYRICS_NONE) "不显示" else "自动避让顶部组件"))
         val slotValues = loadDeskSlots(this)
         deskSlotNames.forEachIndexed { slot, label ->

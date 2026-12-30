@@ -15,11 +15,11 @@ import org.junit.runner.RunWith
 class DynamicDigitsInstrumentedTest {
     private val digits = DynamicDigits()
 
-    private fun render(now: Long, stacked: Boolean): Bitmap {
+    private fun render(now: Long, stacked: Boolean, glass: Boolean = false): Bitmap {
         val shape = if (stacked) ScreenOutline(ScreenMode.SQUARE, 320, 640)
             else ScreenOutline(ScreenMode.SQUARE, 640, 320)
         val image = Bitmap.createBitmap(shape.width, shape.height, Bitmap.Config.ARGB_8888)
-        digits.draw(Canvas(image), shape, null, Color.CYAN, stacked, now)
+        digits.draw(Canvas(image), shape, null, Color.CYAN, stacked, now, glass)
         return image
     }
 
@@ -38,13 +38,55 @@ class DynamicDigitsInstrumentedTest {
     }
 
     @Test fun centersTheTimeInLandscapeAndEachRowInPortrait() {
-        for (time in listOf(1453, 114, 1901, 1111, 0, 2359)) {
+        for (time in listOf(1453, 114, 1901, 1111, 0, 800, 905, 1000, 2359)) {
             digits.setTime(time / 100, time % 100, 0, false)
             // Allow for the independent tilt at each outer edge.
             assertEquals(320f, bounds(render(0, false)).exactCenterX(), 11f)
             val portrait = render(0, true)
             assertEquals(160f, bounds(portrait, 0, 320).exactCenterX(), 11f)
             assertEquals(160f, bounds(portrait, 320, 640).exactCenterX(), 11f)
+        }
+    }
+
+    @Test fun singleHourUsesOneGlyphAndKeepsBothMinuteDigits() {
+        digits.setTime(8, 0, 0, false)
+        val portrait = render(0, true)
+        assertTrue(bounds(portrait, 0, 320).width() < 180)
+        assertTrue(bounds(portrait, 320, 640).width() > 260)
+        assertTrue(bounds(render(0, false)).width() in 430..495)
+    }
+
+    @Test fun hourTensRollsInAndOutWithoutLeavingAPlaceholder() {
+        for ((from, to) in listOf(959 to 1000, 2359 to 0, 1259 to 100)) {
+            for (stacked in listOf(false, true)) {
+                digits.setTime(from / 100, from % 100, 0, false)
+                val before = render(0, stacked)
+                digits.setTime(to / 100, to % 100, 100, true)
+                assertTrue(before.sameAs(render(100, stacked)))
+                val moving = render(350, stacked)
+                val after = render(1500, stacked)
+                assertFalse(moving.sameAs(after))
+                digits.setTime(to / 100, to % 100, 2000, false)
+                assertTrue(after.sameAs(render(2000, stacked)))
+            }
+        }
+    }
+
+    @Test fun glassKeepsSingleHourCenteredAndRollsAcrossTen() {
+        for (stacked in listOf(false, true)) {
+            digits.setTime(9, 59, 0, false)
+            val image = render(0, stacked, true)
+            val area = bounds(image, 0, 320)
+            assertEquals(image.width / 2f, area.exactCenterX(), 12f)
+            if (stacked) assertTrue(area.width() < 190)
+            val pixels = IntArray(image.width * image.height)
+            image.getPixels(pixels, 0, image.width, 0, 0, image.width, image.height)
+            assertTrue(pixels.count { Color.alpha(it) in 30..210 } > 10000)
+            digits.setTime(10, 0, 100, true)
+            assertTrue(image.sameAs(render(100, stacked, true)))
+            val end = render(1500, stacked, true)
+            assertFalse(end.sameAs(render(350, stacked, true)))
+            assertFalse(end.sameAs(render(1500, stacked)))
         }
     }
 
