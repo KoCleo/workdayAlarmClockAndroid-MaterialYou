@@ -89,10 +89,10 @@ class ClockActivity : CountdownActivity() {
     /** 小智对话状态/字幕变化时立刻刷一下顶部条 */
     private val xiaozhiCaptionListener: () -> Unit = {
         runOnUiThread {
-            val top = findViewById<TextView>(R.id.tv_top)
-            val text = if (XiaozhiCaption.active) XiaozhiCaption.text else ""
-            if (top.text.toString() != text) top.text = text
-            updateLyricVisibility(top)
+            if (isActivityStarted) {
+                refreshLyricsBar()
+                playbackOverlay.refreshCaption()
+            }
         }
     }
 
@@ -169,8 +169,9 @@ class ClockActivity : CountdownActivity() {
         if (!::playbackOverlay.isInitialized) return
         val label = findViewById<ClockLyricView>(R.id.tv_top)
         val service = MeService.me
+        val caption = XiaozhiCaption.currentLine
         when {
-            XiaozhiCaption.active -> label.showLine(XiaozhiCaption.text)
+            caption != null -> label.showLine(caption)
             showLyrics && service?.hasLyrics() == true -> {
                 val frame = service.getCurrentLyricFrame(position)
                 label.showLine(frame?.text.orEmpty(), frame)
@@ -318,6 +319,7 @@ class ClockActivity : CountdownActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        XiaozhiCaption.addListener(xiaozhiCaptionListener)
         (wallpaperView.drawable as? Animatable)?.start()
         clockTicker.start()
         startVideoWallpaper()
@@ -331,6 +333,7 @@ class ClockActivity : CountdownActivity() {
         timeHandler.removeCallbacks(confirmLongPress)
         timeHandler.removeCallbacks(confirmSingle)
         isActivityStarted = false
+        XiaozhiCaption.removeListener(xiaozhiCaptionListener)
         songCover.clear()
         (wallpaperView.drawable as? Animatable)?.stop()
         clockTicker.stop()
@@ -354,7 +357,6 @@ class ClockActivity : CountdownActivity() {
         MeService.me?.syncLyricsSetting()
         setFullscreen()
         AmbientBrightnessController.applyLatestTo(window)
-        XiaozhiCaption.addListener(xiaozhiCaptionListener)
         if (lightTheme != MeSettings.isEnabled(this, MeSettings.KEY_WHITE)) {
             recreate()
             return
@@ -948,7 +950,6 @@ class ClockActivity : CountdownActivity() {
     override fun onDestroy() {
         isActivityStarted = false
         songCover.clear()
-        XiaozhiCaption.removeListener(xiaozhiCaptionListener)
 //        mediaButtonReceiverDestroy()
         // 时间计时器回收
         timeHandler.removeCallbacks(hourlyWallpaperRunnable)

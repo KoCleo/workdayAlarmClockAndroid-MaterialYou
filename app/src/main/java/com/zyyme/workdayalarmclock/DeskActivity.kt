@@ -46,6 +46,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.OneShotPreDrawListener
 import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -126,7 +127,9 @@ class DeskActivity : CountdownActivity() {
     private lateinit var alarmStopButton: Button
 
     private var wallpaperBitmap: Bitmap? = null
-    private var useLightWallpaperText = true
+    private var wallpaperPrefersLightText = true
+    private val useLightWallpaperText: Boolean
+        get() = MeSettings.deskLightText(this) ?: (wallpaperPrefersLightText || framebufferStreaming)
     private var wallpaperToneGeneration = 0
     private var sampledVideoWallpaper: File? = null
     private var sampledVideoTone: Boolean? = null
@@ -152,16 +155,7 @@ class DeskActivity : CountdownActivity() {
     private val xiaozhiClickGate = DoubleClickGate(300L)
     private var xiaozhiPressConsumed = false
     private var pendingCenterClickRunnable: Runnable? = null
-    private val xiaozhiCaptionListener: () -> Unit = {
-        handler.post {
-            if (XiaozhiCaption.active && loadLyricsPosition() == LYRICS_NONE && ::echoView.isInitialized) {
-                // 用户把歌词条关掉了，退化成信息条显示
-                echoView.text = XiaozhiCaption.text
-            } else {
-                applyLyricsBarText(MeService.me?.getPlaybackPosition())
-            }
-        }
-    }
+    private val xiaozhiCaptionListener: () -> Unit = { refreshLyricsBar() }
     private var lyricsRefreshScheduled = false
     private var lyricsEnabled = false
     var alarmMode = false
@@ -207,7 +201,7 @@ class DeskActivity : CountdownActivity() {
      * 双语歌词在服务解析歌词文本时已经用换行拼接；单语歌词保持原样。
      */
     private fun lyricsBarText(position: Int?): String {
-        if (XiaozhiCaption.active) return XiaozhiCaption.text
+        XiaozhiCaption.currentLine?.let { return it }
         val service = MeService.me ?: return ""
         if (lyricsEnabled && service.hasLyrics()) {
             return service.getCurrentLyric(position).orEmpty()
@@ -305,6 +299,7 @@ class DeskActivity : CountdownActivity() {
     override fun onStart() {
         super.onStart()
         isActivityStarted = true
+        XiaozhiCaption.addListener(xiaozhiCaptionListener)
         (wallpaperView.drawable as? Animatable)?.start()
         clockTicker.start()
         startVideoWallpaper()
@@ -314,6 +309,7 @@ class DeskActivity : CountdownActivity() {
 
     override fun onStop() {
         isActivityStarted = false
+        XiaozhiCaption.removeListener(xiaozhiCaptionListener)
         songCover.clear()
         (wallpaperView.drawable as? Animatable)?.stop()
         clockTicker.stop()
@@ -358,8 +354,7 @@ class DeskActivity : CountdownActivity() {
         applyDefaultKeepScreenOn()
         restoreFullscreenAfterTransition()
         AmbientBrightnessController.applyLatestTo(window)
-        XiaozhiCaption.addListener(xiaozhiCaptionListener)
-        if (XiaozhiCaption.active) xiaozhiCaptionListener.invoke()
+        refreshLyricsBar()
     }
 
     fun showEcho(message: String) {
@@ -519,17 +514,17 @@ class DeskActivity : CountdownActivity() {
             MeService.me?.refreshTodoNow()
         }
 
-        val longClickListener = View.OnLongClickListener {
-            showDeskMenu()
-            true
-        }
         val menuTrigger = findViewById<View>(R.id.desk_menu_trigger)
         val menuGestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean = true
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean = menuTrigger.performClick()
 
-            override fun onLongPress(e: MotionEvent) { menuTrigger.performLongClick() }
+            override fun onFling(first: MotionEvent, last: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                if (!isClockMenuSwipe(first, last)) return false
+                showDeskMenu()
+                return true
+            }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (MeSettings.xiaozhiEnabled) XiaozhiAssistant.start() else lockScreenIfPermitted()
@@ -538,7 +533,8 @@ class DeskActivity : CountdownActivity() {
         })
         menuTrigger.setOnClickListener { setTopControlsVisible(!showTopControls) }
         menuTrigger.isFocusable = true
-        menuTrigger.setOnLongClickListener(longClickListener)
+        ViewCompat.replaceAccessibilityAction(menuTrigger, AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+            "打开大屏时钟菜单") { _, _ -> showDeskMenu(); true }
         menuTrigger.setOnTouchListener(ClockEdgeGestures(this, menuGestureDetector))
     }
 
@@ -701,7 +697,7 @@ class DeskActivity : CountdownActivity() {
 
     private fun applyPinnedAppsTextStyle() {
         if (!::pinnedAppsRow.isInitialized) return
-        val light = useLightWallpaperText || framebufferStreaming
+        val light = useLightWallpaperText
         val color = if (light) Color.WHITE else Color.BLACK
         for (index in 0 until pinnedAppsRow.childCount) {
             val child = pinnedAppsRow.getChildAt(index)
@@ -747,11 +743,7 @@ class DeskActivity : CountdownActivity() {
         MeSettings.getInt(this, MeSettings.KEY_DESK_LYRICS_POSITION, LYRICS_ADAPTIVE)
 
     private fun applyLyricsLayout() {
-        val position = loadLyricsPosition()
-        if (position == LYRICS_NONE) {
-            lyricsView.visibility = View.GONE
-            return
-        }
+        // 即使关闭歌词也保留字幕容器，避免回复依赖可选的播放器组件。
         val upperSlotOccupied = slotValues[0] != CONTENT_NONE || slotValues[1] != CONTENT_NONE
         val shape = screenShape.geometry
         val lineHeight = lyricsView.lineHeight * lyricsView.maxLines + lyricsView.paddingTop + lyricsView.paddingBottom
@@ -770,7 +762,8 @@ class DeskActivity : CountdownActivity() {
 
     private fun updateLyricsLayout() {
         if (!::lyricsHost.isInitialized || !::lyricsView.isInitialized) return
-        val target = if (loadLyricsPosition() != LYRICS_NONE && lyricsView.text.isNotEmpty()) View.VISIBLE else View.GONE
+        val enabled = XiaozhiCaption.currentLine != null || loadLyricsPosition() != LYRICS_NONE
+        val target = if (enabled && lyricsView.text.isNotEmpty()) View.VISIBLE else View.GONE
         if (lyricsView.visibility != target) lyricsView.visibility = target
     }
 
@@ -969,8 +962,9 @@ class DeskActivity : CountdownActivity() {
     }
 
     private fun applyWallpaperTone(lightText: Boolean) {
-        if (useLightWallpaperText == lightText) return
-        useLightWallpaperText = lightText
+        if (wallpaperPrefersLightText == lightText) return
+        wallpaperPrefersLightText = lightText
+        if (MeSettings.deskLightText(this) != null) return
         applyMask()
         applyTextStyle()
     }
@@ -1193,7 +1187,7 @@ class DeskActivity : CountdownActivity() {
     }
 
     private fun applyMask() {
-        val useDarkScrim = useLightWallpaperText || framebufferStreaming
+        val useDarkScrim = useLightWallpaperText
         val protectedEdge = 0x55141619
         val root = findViewById<View>(R.id.desk_root)
         val gradient = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
@@ -1213,7 +1207,7 @@ class DeskActivity : CountdownActivity() {
     }
 
     private fun applyTextStyle() {
-        val light = useLightWallpaperText || framebufferStreaming
+        val light = useLightWallpaperText
         val color = if (light) Color.WHITE else Color.BLACK
         listOf(timeView, dateView, lyricsView, todoView).forEach { it.setTextColor(color) }
         todoView.setShadowLayer(if (light) dp(3).toFloat() else 0f, 0f, dp(1).toFloat(), 0xE0000000.toInt())
@@ -1506,7 +1500,6 @@ class DeskActivity : CountdownActivity() {
         songCover.clear()
         wallpaperToneGeneration++
         releaseWallpaperPlayer()
-        XiaozhiCaption.removeListener(xiaozhiCaptionListener)
         window.decorView.removeCallbacks(fullscreenRestoreRunnable)
         resetConfirmKeyLongPress()
         handler.removeCallbacks(refreshRunnable)

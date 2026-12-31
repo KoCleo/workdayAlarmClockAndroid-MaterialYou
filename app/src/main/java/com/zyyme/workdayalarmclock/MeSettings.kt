@@ -95,6 +95,8 @@ object MeSettings {
     const val KEY_SCREEN_TIMER_OFF = "screen_timer_off"
     // 大屏时钟遮罩
     const val KEY_DESK_MASK = "desk_mask"
+    // 兼容上游的白字/黑字布尔设置；没有设置时按壁纸亮度自动选择。
+    const val KEY_DESK_LIGHT_TEXT = "desk_light_text"
     const val KEY_DESK_KEEP_SCREEN_ON = "desk_keep_screen_on"
     // 大屏时钟左上角内容（0-5）
     const val KEY_DESK_SLOT_TOP_LEFT = "desk_slot_top_left"
@@ -176,7 +178,7 @@ object MeSettings {
         KEY_CAMERA_SERVER, KEY_COMPUTER_SPEAKER, KEY_CAMERA_AUTO_BRIGHTNESS,
         KEY_CAMERA_CLOSE_SCREEN, KEY_CAMERA_CLOSE_SCREEN_LEVEL_1,
         KEY_CAMERA_CLOSE_SCREEN_KEEP_SCREEN_ON, KEY_CAMERA_FACE_WAKE,
-        KEY_DESK_MASK, KEY_DESK_KEEP_SCREEN_ON,
+        KEY_DESK_MASK, KEY_DESK_LIGHT_TEXT, KEY_DESK_KEEP_SCREEN_ON,
         KEY_XIAOZHI, KEY_XIAOZHI_AUTO_CONTINUE, KEY_XIAOZHI_PAUSE_MEDIA,
         KEY_XIAOZHI_MIC_DENOISE, KEY_XIAOZHI_ALLOW_PHOTO, KEY_XIAOZHI_VOICEWAKE,
         KEY_XIAOZHI_TALK_INTERRUPT, KEY_XIAOZHI_WAKE_DENOISE,
@@ -245,6 +247,11 @@ object MeSettings {
         xiaozhiCache = prefs.getBoolean(KEY_XIAOZHI, false)
         noScreenCache = prefs.getBoolean(KEY_NO_SCREEN, false)
         flagsLoaded = true
+    }
+
+    internal fun deskLightText(context: Context): Boolean? {
+        val prefs = preferences(context)
+        return if (prefs.contains(KEY_DESK_LIGHT_TEXT)) prefs.getBoolean(KEY_DESK_LIGHT_TEXT, true) else null
     }
 
     fun isEnabled(context: Context, key: String, defaultValue: Boolean = false): Boolean {
@@ -331,6 +338,14 @@ object MeSettings {
     fun setRaw(context: Context, key: String, value: String): Boolean {
         val v = value.trim()
         when (key) {
+            KEY_DESK_CLOCK -> {
+                // 兼容主动发送的旧版 MESETTING 命令，不再从历史布尔值推断表盘。
+                val enabled = parseBoolean(v) ?: return false
+                if (enabled) ClockStyle.DESK.select(context)
+                else if (ClockStyle.read(context) == ClockStyle.DESK) ClockStyle.DYNAMIC.select(context)
+                else setEnabled(context, key, false)
+                return true
+            }
             LEGACY_KEY_DISABLE -> {
                 setEnabled(context, KEY_START_ON_BOOT, !(parseBoolean(v) ?: return false))
                 return true

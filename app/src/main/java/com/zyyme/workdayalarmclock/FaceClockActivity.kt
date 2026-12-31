@@ -19,7 +19,7 @@ import android.widget.FrameLayout
 import android.util.TypedValue
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
-import kotlin.math.abs
+import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
 
 class FaceClockActivity : CountdownActivity() {
     companion object {
@@ -49,6 +49,14 @@ class FaceClockActivity : CountdownActivity() {
         override fun onTick(time: Long, initial: Boolean) {
             face.updateTime(time)
             if (!initial && sampleLoaded) sound?.play(sample, .24f, .24f, 0, 0, 1f)
+        }
+    }
+    private val xiaozhiCaptionListener: () -> Unit = {
+        runOnUiThread {
+            if (resumed) {
+                refreshLyricsBar()
+                playbackOverlay.refreshCaption()
+            }
         }
     }
     private val lyricTick = object : Runnable {
@@ -131,13 +139,15 @@ class FaceClockActivity : CountdownActivity() {
         applyOptions()
         lyricsEnabled = MeSettings.isEnabled(this, MeSettings.KEY_LYRICS)
         MeService.me?.syncLyricsSetting()
-        handler.post(lyricTick)
+        XiaozhiCaption.addListener(xiaozhiCaptionListener)
+        lyricTick.run()
         fullscreen()
         if (alarm) playbackOverlay.show(keepVisible = true)
     }
 
     override fun onPause() {
         resumed = false
+        XiaozhiCaption.removeListener(xiaozhiCaptionListener)
         songCover.clear()
         backdrop.clear()
         clockTicker.stop()
@@ -214,15 +224,16 @@ class FaceClockActivity : CountdownActivity() {
     internal fun refreshLyricsBar() {
         if (!resumed || !::lyrics.isInitialized) return
         val service = MeService.me
-        val frame = if (lyricsEnabled && service != null) {
+        val caption = XiaozhiCaption.currentLine
+        val frame = if (caption == null && lyricsEnabled && service != null) {
             service.getCurrentLyricFrame(service.getPlaybackPosition())
         } else null
-        val line = frame?.text.orEmpty().substringBefore('\n')
+        val line = caption ?: frame?.text.orEmpty().substringBefore('\n')
         lyrics.showLine(line, frame)
         val hasLine = line.isNotEmpty()
         val target = if (hasLine && !playbackOverlay.isVisible) View.VISIBLE else View.INVISIBLE
         if (lyrics.visibility != target) lyrics.visibility = target
-        val reserveLyricBand = lyricsEnabled && service?.shouldShowLyrics() == true
+        val reserveLyricBand = caption != null || (lyricsEnabled && service?.shouldShowLyrics() == true)
         face.setLyricBandTop(if (reserveLyricBand) (lyrics.layoutParams as FrameLayout.LayoutParams).topMargin else null)
     }
 
@@ -268,14 +279,9 @@ class FaceClockActivity : CountdownActivity() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapUp(e: MotionEvent): Boolean = face.performClick()
             override fun onFling(first: MotionEvent, last: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                val dx = last.x - first.x
-                val dy = last.y - first.y
-                val threshold = dp(38)
-                if (dy < -threshold && abs(dy) > abs(dx) * 1.35f) {
-                    openFaceSettings()
-                    return true
-                }
-                return false
+                if (!isClockMenuSwipe(first, last)) return false
+                openFaceSettings()
+                return true
             }
         })
         face.setOnTouchListener { _, event -> gesture.onTouchEvent(event) }

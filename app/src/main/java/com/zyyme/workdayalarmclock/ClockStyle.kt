@@ -31,8 +31,9 @@ internal enum class ClockStyle(val label: String) {
 
     companion object {
         fun fromName(name: String?) = values().firstOrNull { it.name == name }
+        // 旧版会根据屏幕尺寸自动写入 desk_clock，只有 clock_style 表示明确选过表盘。
         fun read(context: Context) = fromName(MeSettings.getString(context, MeSettings.KEY_CLOCK_STYLE, ""))
-            ?: if (MeSettings.isEnabled(context, MeSettings.KEY_DESK_CLOCK)) DESK else DYNAMIC
+            ?: DYNAMIC
     }
 }
 

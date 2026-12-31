@@ -277,9 +277,9 @@ class MeService : Service() {
         //                                 绿色陪伴音箱            小魔镜                     法国闹钟                           小熊尼奥照照乐和Pro
         val clockModeModel = listOf<String>("softwinnerHPN_XH", "sprduws6137_1h10_64b_1g", "AllwinnerQUAD-CORE A64 ococci", "MAGNEOC110001", "MAGNEOMAGNEO")
 
-        // 大屏时钟模式  默认勾选时钟模式和大屏时钟模式
+        // 这些机型默认进入时钟并显示歌词，表盘统一由 ClockStyle 决定。
         //                                  叮咚Play         Sayinfo音箱           国美云音箱
-        val deskModeModel = listOf<String>("Intelcht_mrd", "rockchiprk3326_m2g", "rockchipGM800")
+        val clockWithLyricsModels = listOf<String>("Intelcht_mrd", "rockchiprk3326_m2g", "rockchipGM800")
 
         // 无屏设备模式  电源键作为多击键 开机启动回到main 作为桌面时按home键触发1key
         //                                19元BodyGuargz监控
@@ -497,14 +497,14 @@ class MeService : Service() {
         if (configFile.exists()) return
 
         val deviceModel = Build.MANUFACTURER + Build.MODEL
-        val useDeskClockByModel = deskModeModel.contains(deviceModel)
-        if (clockModeModel.contains(deviceModel) || useDeskClockByModel) {
+        val clockWithLyrics = clockWithLyricsModels.contains(deviceModel)
+        if (clockModeModel.contains(deviceModel) || clockWithLyrics) {
             MeSettings.setEnabled(this, MeSettings.KEY_CLOCK, true)
         }
         if (noScreenMode.contains(deviceModel)) {
             MeSettings.setEnabled(this, MeSettings.KEY_NO_SCREEN, true)
         }
-        if (useDeskClockByModel || isLargeLandscapeScreen()) {
+        if (clockWithLyrics || isLargeLandscapeScreenForLyrics()) {
             MeSettings.setEnabled(this, MeSettings.KEY_LYRICS, true)
         }
         // 圆切屏：物理是圆的、底部被裁掉，系统上报的是长方形，这里替用户把圆屏布局勾上
@@ -531,7 +531,7 @@ class MeService : Service() {
         return ratio > 1.0f && ratio <= 1.18f
     }
 
-    private fun isLargeLandscapeScreen(): Boolean {
+    private fun isLargeLandscapeScreenForLyrics(): Boolean {
         val display = (getSystemService(WINDOW_SERVICE) as WindowManager).defaultDisplay
         val metrics = DisplayMetrics()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {

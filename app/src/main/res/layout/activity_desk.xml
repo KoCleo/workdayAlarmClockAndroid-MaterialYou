@@ -103,7 +103,7 @@
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent"
-        android:contentDescription="显示或隐藏顶部操作" />
+        android:contentDescription="点击显示或隐藏顶部操作，上滑打开大屏时钟菜单" />
 
     <LinearLayout
         android:id="@+id/desk_grid"

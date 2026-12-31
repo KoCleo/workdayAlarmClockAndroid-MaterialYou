@@ -1,6 +1,7 @@
 package com.zyyme.workdayalarmclock
 
 import android.app.Activity
+import android.content.Context
 import android.content.Context.AUDIO_SERVICE
 import android.media.AudioManager
 import android.os.Build
@@ -12,6 +13,12 @@ import android.view.ViewConfiguration
 import android.view.WindowManager
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+/** A deliberate upward swipe on the face, not a short tap or a diagonal scroll. */
+internal fun Context.isClockMenuSwipe(first: MotionEvent, last: MotionEvent): Boolean {
+    val rise = first.y - last.y
+    return rise > dp(38) && rise > abs(last.x - first.x) * 1.35f
+}
 
 /** Only take over a clock tap/swipe after a vertical drag crosses touch slop. */
 internal class ClockEdgeGestures(private val host: Activity, private val detector: GestureDetector) : View.OnTouchListener {

@@ -24,6 +24,7 @@ import androidx.transition.ChangeBounds
 import androidx.transition.Fade
 import androidx.transition.TransitionManager
 import androidx.transition.TransitionSet
+import com.zyyme.workdayalarmclock.xiaozhi.XiaozhiCaption
 
 /** Shared clock playback panel. Desk can open its queue from an inline player. */
 internal class ClockPlayerOverlay(
@@ -447,11 +448,21 @@ internal class ClockPlayerOverlay(
         }
     }
 
+    // 播放面板可能盖住表盘字幕，用同一行标题显示回复，不干扰播放列表。
+    fun refreshCaption() {
+        if (isVisible && !queueOpen) refreshTitle()
+    }
+
+    private fun refreshTitle() {
+        val title = XiaozhiCaption.currentLine ?: MeService.me.mediaPanelTitle(host.getString(R.string.clock_idle_title))
+        setTextIfChanged(tvSongName, title)
+    }
+
     private fun refresh() {
         if (queueOpen) return
         val service = MeService.me
         updateMusicProgress(service?.getPlaybackPosition(), service?.getPlaybackDuration() ?: 0)
-        setTextIfChanged(tvSongName, service.mediaPanelTitle(host.getString(R.string.clock_idle_title)))
+        refreshTitle()
         val showPause = service?.shouldShowPauseIcon() == true
         if (playButton.isSelected != showPause) {
             playButton.isSelected = showPause

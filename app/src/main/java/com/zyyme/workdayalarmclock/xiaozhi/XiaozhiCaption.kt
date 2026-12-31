@@ -4,7 +4,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * 会话字幕的全局状态位。
- * 界面（clock / desk）只是读它，不参与会话逻辑。
+ * 各表盘只是读它，不参与会话逻辑。
  */
 object XiaozhiCaption {
 
@@ -16,6 +16,10 @@ object XiaozhiCaption {
     @Volatile
     var text: String = ""
         private set
+
+    /** 空字幕时让出显示区域，允许表盘恢复歌词等常规内容。 */
+    val currentLine: String?
+        get() = if (active) text.takeIf { it.isNotBlank() } else null
 
     /** 会话是否还在进行：结束后迟到的 set 一律忽略，避免字幕卡在界面上 */
     @Volatile

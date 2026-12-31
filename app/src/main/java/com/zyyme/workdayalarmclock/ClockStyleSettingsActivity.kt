@@ -66,6 +66,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
         private const val PENDING_URI = "wallpaperUri"
         private const val FACE_PALETTE = 30
         private const val COUNTDOWN = 32
+        private const val DESK_TEXT_COLOR = 33
         private const val FACE_OLED = 31
         internal const val CLOCK_ORIENTATION = "clock_manual_orientation"
 
@@ -195,6 +196,23 @@ class ClockStyleSettingsActivity : CountdownActivity() {
         return rows
     }
 
+    private val deskTextColors = arrayOf("跟随壁纸", "白色", "黑色")
+    private fun deskTextColorIndex() = when (MeSettings.deskLightText(this)) {
+        null -> 0
+        true -> 1
+        false -> 2
+    }
+
+    private fun showDeskTextColor() {
+        workdayDialog(this).setTitle("字体颜色")
+            .setSingleChoiceItems(deskTextColors, deskTextColorIndex()) { dialog, index ->
+                if (index == 0) MeSettings.removeRaw(this, MeSettings.KEY_DESK_LIGHT_TEXT)
+                else MeSettings.setEnabled(this, MeSettings.KEY_DESK_LIGHT_TEXT, index == 1)
+                refreshMenu()
+                dialog.dismiss()
+            }.setNegativeButton("取消", null).show()
+    }
+
     private fun deskClockEntries(): List<MaterialMenuEntry> {
         val nav = "快捷入口"
         val wallpaper = "壁纸与显示"
@@ -207,6 +225,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
         )
         if (wallpaperQueue.listFiles().size > 1) entries += MaterialMenuEntry(5, wallpaper, "下一张壁纸")
         entries += listOf(toggle(wallpaper, "深色遮罩", MeSettings.KEY_DESK_MASK),
+            MaterialMenuEntry(DESK_TEXT_COLOR, wallpaper, "字体颜色", deskTextColors[deskTextColorIndex()]),
             toggle(wallpaper, "屏幕常亮", MeSettings.KEY_DESK_KEEP_SCREEN_ON),
             toggle(clock, "显示秒", MeSettings.KEY_SHOW_SECONDS),
             toggle(clock, "24 小时制", MeSettings.KEY_T24, true),
@@ -252,6 +271,7 @@ class ClockStyleSettingsActivity : CountdownActivity() {
     private fun onMenuAction(action: Int) {
         when (action) {
             COUNTDOWN -> showCountdown()
+            DESK_TEXT_COLOR -> showDeskTextColor()
             FACE_PALETTE -> showFaceChoice("主题", FaceOptions.PALETTE, FaceOptions.paletteNames(style))
             FACE_OLED -> showFaceChoice("OLED 屏保", FaceOptions.OLED, FaceOptions.oledNames)
             3 -> if (style == ClockStyle.FOREST) rotateClock() else {
